@@ -7,7 +7,7 @@ import { openShell } from "./shell.js";
 /** The options that describe a new sandbox, shared by `create` and `run`. */
 export function withCreateOptions(cmd: Command): Command {
   return cmd
-    .addOption(new Option("--size <size>", "how much machine: small, default, large or xlarge").choices(["small", "default", "large", "xlarge"]))
+    .addOption(new Option("--size <size>", "how much machine: xsmall, small, medium, large or xlarge (small if left out)").choices(["xsmall", "small", "medium", "large", "xlarge"]))
     .option("--image <image>", "the image to start from (Fibre's default image if left out)")
     .addOption(new Option("--runtime <runtime>", "standard, or vm for a full virtual machine (Fibre picks if left out)").choices(["standard", "vm"]))
     .option("--needs <list>", "what it must be able to do, comma-separated: docker, fuse, cgroups, loop, iptables, browser, desktop", list)

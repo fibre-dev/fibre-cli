@@ -6,7 +6,7 @@
 import { Sandbox, Secret, Snapshot, NotFoundError } from "@fibre-dev/sdk";
 
 const sbx = await Sandbox.create({
-  size: "small",              // small | default | large | xlarge
+  size: "small",              // xsmall | small | medium | large | xlarge
   lifetime: 1800,             // deleted after 30 minutes
   idleTimeout: 120,           // sleeps after 2 quiet minutes
   labels: { user: "42" },

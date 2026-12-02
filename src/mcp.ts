@@ -129,7 +129,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
         "Start a new isolated Linux sandbox and return its ID. Every option is optional; with none it starts Fibre's default image (Linux with a shell, Python, Node, git and a browser). It is kept until delete_sandbox, unless it is given a lifetime.",
       inputSchema: z.object({
         image: z.string().optional().describe("A container image to start from, such as node:22 or python:3.12"),
-        size: z.enum(["small", "default", "large", "xlarge"]).optional().describe("How much machine"),
+        size: z.enum(["xsmall", "small", "medium", "large", "xlarge"]).optional().describe("How much machine (small unless set)"),
         runtime: z.enum(["standard", "vm"]).optional().describe("Leave out to let Fibre choose; vm is a full virtual machine"),
         needs: z.array(z.enum(["docker", "fuse", "cgroups", "loop", "iptables", "browser", "desktop"])).optional().describe("What it must be able to do; Fibre picks a runtime that can"),
         snapshot: z.string().optional().describe("Start from this snapshot, already running where it was saved"),

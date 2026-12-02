@@ -31,7 +31,7 @@ fibre delete "$SBX"
 
 | Command | What it does |
 |---|---|
-| `fibre create` | `--size small\|default\|large\|xlarge`, `--image`, `--runtime standard\|vm`, `--needs docker,…`, `--snapshot`, `--label k=v`, `--env K=V`, `--secret NAME`, `--lifetime 30m`, `--idle-timeout 2m`, `--port`, `--allow hosts`, `--no-network` |
+| `fibre create` | `--size xsmall\|small\|medium\|large\|xlarge`, `--image`, `--runtime standard\|vm`, `--needs docker,…`, `--snapshot`, `--label k=v`, `--env K=V`, `--secret NAME`, `--lifetime 30m`, `--idle-timeout 2m`, `--port`, `--allow hosts`, `--no-network` |
 | `fibre list`, `get`, `update`, `delete` | find, inspect, change (`--lifetime`, `--idle-timeout`, `--label`) and delete sandboxes |
 | `fibre exec <id> -- <cmd>` | `-i` passes stdin, `--cwd`, `--env`, `--secret NAME`, `--timeout`, `--detach`, `--keep` |
 | `fibre run -- <cmd>` | create options plus `--rm` |

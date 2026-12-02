@@ -21,7 +21,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
         ["projected", `${usd(spend.projected_month)} this month`],
         ["plan", account.plan],
         ["available", usd(account.available_usd)],
-        ["awake now", account.usage_today ? `${account.usage_today.concurrent} of ${account.limits?.concurrent_sandboxes}` : undefined],
+        ["sandboxes", account.usage_today ? `${account.usage_today.sandboxes} of ${account.limits?.sandboxes ?? "?"} kept, ${account.usage_today.awake} awake now` : undefined],
         ["starts today", account.usage_today ? `${account.usage_today.wakes_today} of ${account.limits?.wakes_per_day}` : undefined],
         ["storage", account.storage ? `${account.storage.gb} GB of ${account.storage.included_gb} GB included` : undefined],
       ]);
