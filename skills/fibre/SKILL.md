@@ -1,0 +1,59 @@
+---
+name: fibre
+description: Run code, tests, builds, servers and untrusted programs in Fibre sandboxes, which are isolated Linux machines in the cloud, instead of on this machine. Use when a task needs a clean or disposable environment, a public URL for a running app, many runs in parallel, or when writing code that uses Fibre (the @fibre-dev/sdk or fibre-sdk packages, the fibre CLI or the Fibre HTTP API).
+license: MIT
+metadata:
+  author: fibre
+---
+
+# Fibre sandboxes
+
+A Fibre sandbox is an isolated Linux machine you start with one call. It goes to sleep, with its memory, when
+nothing happens in it, and wakes on the next command. It is deleted when its lifetime ends (one hour unless set).
+The default image has a shell, Python, Node, git and a browser.
+
+## Pick the way in
+
+1. **Fibre MCP tools are available** (tools named `create_sandbox`, `run_command`, …): use them. They are the
+   simplest way, and they use the key from `fibre login`.
+2. **Otherwise, the `fibre` CLI** (`fibre --version` works): use it with `--json` and read the JSON.
+   See [references/cli.md](references/cli.md).
+3. **Writing code that uses Fibre**: the TypeScript SDK, [references/typescript.md](references/typescript.md), the
+   Python SDK, [references/python.md](references/python.md), or the HTTP API,
+   [references/http-api.md](references/http-api.md).
+
+If none of these is set up, tell the user: install the CLI (`curl -fsSL https://fibre.dev/install.sh | sh`), sign in
+(`fibre login`), then `fibre mcp add <agent>` to add the tools.
+
+## The usual flow
+
+1. **Create** a sandbox. Set a lifetime that fits the task, and labels so it can be found again. Ask for a port
+   when the task serves an app.
+2. **Put the code in**: `upload` a folder (MCP) or `fibre cp ./app <id>:/work/app` (CLI). For one or two files,
+   `write_file`.
+3. **Run** commands. Install what is missing (`pip install`, `npm install`, `apt-get install -y`) in the sandbox,
+   not on this machine.
+4. **Read the result**: the exit code first, then the output. A command still running after the wait comes back
+   with a `command_id`; read on with `get_command` and the offsets it gives.
+5. **Serve**: start the server in the background (`background: true` and `keep: true`, or
+   `fibre exec <id> --detach --keep -- …`), then give the user the URL from `get_url`.
+6. **Bring results back** with `download` or `fibre cp <id>:/work/out ./out`.
+7. **Delete** the sandbox when the work is done, unless the user wants to keep it.
+
+## Rules
+
+- Paths in a sandbox are absolute. Work in `/work` unless the project needs another place.
+- Sandboxes cost money while they run. Never leave one running without a reason: delete it, or keep its lifetime
+  short. Don't create a new sandbox for every command; reuse the one you have.
+- Run long builds and test suites with a generous `timeout_sec`, and follow them with `get_command` instead of
+  starting them again.
+- A command's exit code is the truth: report a failure as a failure, with the part of the output that explains it.
+- A command that needs an API key or a password gets it **by name** from the user's stored secrets (`secrets` on the
+  command, `--secret NAME` in the CLI); never paste a secret's value into a command, a file or an answer.
+- Don't print API keys or browser `cdp_url` links in answers; anyone who has them gets access.
+- A sandbox that went to sleep needs nothing: the next command wakes it.
+
+## More
+
+The docs: https://fibre.dev/docs. Every page is also available as Markdown by adding `.md` to its address, and
+https://fibre.dev/docs/llms.txt lists them all.

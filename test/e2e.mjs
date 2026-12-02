@@ -1,0 +1,299 @@
+// End-to-end tests: drive the CLI against a real Fibre API, as a user would, and check what it prints and its
+// exit codes. Every sandbox, snapshot and key it makes is deleted at the end.
+//
+//   FIBRE_API_KEY=… FIBRE_API_URL=… FIBRE_BIN=./release/fibre-linux-x64 node test/e2e.mjs
+//   (FIBRE_BIN unset: node dist/index.js)
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import assert from "node:assert/strict";
+
+const BIN = process.env.FIBRE_BIN ? [process.env.FIBRE_BIN] : [process.execPath, "dist/index.js"];
+const KEY = process.env.FIBRE_API_KEY;
+if (!KEY) throw new Error("set FIBRE_API_KEY");
+const work = mkdtempSync(join(tmpdir(), "fibre-cli-e2e-"));
+const env = { ...process.env, FIBRE_CONFIG_DIR: join(work, "config"), NO_COLOR: "1" };
+const RUN = `e2e-${Date.now().toString(36)}`;
+
+/** Run `fibre …`; returns { code, out (Buffer), stdout, stderr, json }. */
+function fibre(args, o = {}) {
+  const r = spawnSync(BIN[0], [...BIN.slice(1), ...args], {
+    env: { ...env, ...(o.env ?? {}) },
+    input: o.input,
+    cwd: o.cwd ?? process.cwd(),
+    timeout: (o.timeout ?? 300) * 1000,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const stdout = r.stdout?.toString("utf8") ?? "";
+  let json;
+  try { json = JSON.parse(stdout); } catch { /* not JSON */ }
+  return { code: r.status, out: r.stdout, stdout, stderr: r.stderr?.toString("utf8") ?? "", json };
+}
+
+const results = [];
+const cleanup = { sandboxes: new Set(), snapshots: new Set(), keys: new Set() };
+async function test(name, fn) {
+  const t0 = Date.now();
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log(`✓ ${name} (${Date.now() - t0} ms)`);
+  } catch (e) {
+    results.push({ name, ok: false });
+    console.log(`✗ ${name} (${Date.now() - t0} ms)\n    ${String(e.message).split("\n").join("\n    ")}`);
+  }
+}
+
+let SBX;
+
+await test("--version and --help", () => {
+  assert.match(fibre(["--version"]).stdout, /^\d+\.\d+\.\d+/);
+  const h = fibre(["--help"]);
+  assert.equal(h.code, 0);
+  for (const c of ["login", "create", "run", "exec", "shell", "cp", "snapshot", "key"]) assert.match(h.stdout, new RegExp(`\\b${c}\\b`));
+});
+
+await test("a usage error exits 2", () => {
+  assert.equal(fibre(["frobnicate"]).code, 2);
+  assert.equal(fibre(["exec"]).code, 2);
+});
+
+await test("not signed in: a clear message, exit 4", () => {
+  const r = fibre(["list"], { env: { FIBRE_API_KEY: "", FIBRE_TOKEN: "" } });
+  assert.equal(r.code, 4);
+  assert.match(r.stderr, /fibre login/);
+});
+
+await test("login --stdin saves the key readable only by the user; whoami; logout", () => {
+  const noEnv = { FIBRE_API_KEY: "", FIBRE_TOKEN: "" };
+  const l = fibre(["login", "--stdin", "--json"], { input: KEY + "\n", env: noEnv });
+  assert.equal(l.code, 0, l.stderr + l.stdout);
+  assert.equal(l.json.signed_in, true);
+  const mode = statSync(l.json.saved_to).mode & 0o777;
+  assert.equal(mode, 0o600);
+  const w = fibre(["whoami", "--json"], { env: noEnv });
+  assert.equal(w.code, 0, w.stderr);
+  assert.equal(w.json.source, "fibre login");
+  assert.equal(w.json.key_prefix, KEY.slice(0, 12));
+  assert.equal(fibre(["logout"], { env: noEnv }).code, 0);
+  assert.equal(fibre(["whoami"], { env: noEnv }).code, 4);
+});
+
+await test("a wrong key is refused at login, exit 4", () => {
+  const r = fibre(["login", "--stdin"], { input: "fb_live_" + "x".repeat(38), env: { FIBRE_API_KEY: "" } });
+  assert.equal(r.code, 4, r.stderr);
+});
+
+await test("create --json, with labels, lifetime and idle timeout", () => {
+  const r = fibre(["create", "--label", `run=${RUN}`, "--label", "suite=cli", "--lifetime", "20m", "--idle-timeout", "10m", "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  SBX = r.json.id;
+  cleanup.sandboxes.add(SBX);
+  assert.match(SBX, /^sbx-[0-9a-f]{10}$/);
+  assert.equal(r.json.status, "running");
+  assert.deepEqual(r.json.labels, { run: RUN, suite: "cli" });
+  assert.equal(r.json.idle_timeout_sec, 600);
+});
+
+await test("list by label, and get", () => {
+  const l = fibre(["list", "--label", `run=${RUN}`, "--json"]);
+  assert.equal(l.code, 0, l.stderr);
+  assert.deepEqual(l.json.map((s) => s.id), [SBX]);
+  const human = fibre(["list", "--label", `run=${RUN}`]);
+  assert.match(human.stdout, new RegExp(SBX));
+  const g = fibre(["get", SBX, "--json"]);
+  assert.equal(g.json.id, SBX);
+});
+
+await test("exec: output here, the exit code passed through", () => {
+  const ok = fibre(["exec", SBX, "--", "sh", "-c", "echo out; echo err >&2"]);
+  assert.equal(ok.code, 0);
+  assert.equal(ok.stdout, "out\n");
+  assert.equal(ok.stderr, "err\n");
+  assert.equal(fibre(["exec", SBX, "--", "sh", "-c", "exit 3"]).code, 3);
+  const shellString = fibre(["exec", SBX, "echo one two | wc -w"]);
+  assert.equal(shellString.stdout.trim(), "2");
+});
+
+await test("exec --cwd --env, and --json", () => {
+  const r = fibre(["exec", SBX, "--cwd", "/tmp", "--env", "GREETING=hi", "--json", "--", "sh", "-c", 'echo "$PWD $GREETING"']);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.json.stdout, "/tmp hi\n");
+  assert.equal(r.json.exit_code, 0);
+});
+
+await test("exec -i passes input through, byte for byte", () => {
+  const input = Buffer.from("line one\nline two\n");
+  const r = fibre(["exec", SBX, "-i", "--", "cat"], { input });
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual(r.out, input);
+});
+
+await test("binary output arrives as bytes, not text", () => {
+  const r = fibre(["exec", SBX, "--", "sh", "-c", "printf '\\377\\376\\000ok'"]);
+  assert.deepEqual([...r.out], [0xff, 0xfe, 0x00, 0x6f, 0x6b]);
+});
+
+await test("cp: a file in and out", () => {
+  const f = join(work, "hello.txt");
+  writeFileSync(f, "hello from the CLI\n");
+  assert.equal(fibre(["cp", f, `${SBX}:/work/hello.txt`]).code, 0);
+  const back = join(work, "back.txt");
+  assert.equal(fibre(["cp", `${SBX}:/work/hello.txt`, back]).code, 0);
+  assert.equal(readFileSync(back, "utf8"), "hello from the CLI\n");
+});
+
+await test("cp: a folder in and out", () => {
+  const src = join(work, "proj");
+  mkdirSync(join(src, "lib"), { recursive: true });
+  writeFileSync(join(src, "main.py"), "print('main')\n");
+  writeFileSync(join(src, "lib", "util.py"), "X = 1\n");
+  assert.equal(fibre(["cp", src, `${SBX}:/work/proj`]).code, 0);
+  assert.equal(fibre(["exec", SBX, "--", "cat", "/work/proj/lib/util.py"]).stdout, "X = 1\n");
+  const out = join(work, "proj-back");
+  const r = fibre(["cp", `${SBX}:/work/proj`, out]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(readFileSync(join(out, "main.py"), "utf8"), "print('main')\n");
+  assert.ok(existsSync(join(out, "lib", "util.py")));
+});
+
+await test("background: exec --detach, commands, logs -f, kill", () => {
+  const d = fibre(["exec", SBX, "--detach", "--json", "--", "sh", "-c", "for i in 1 2 3; do echo tick $i; sleep 1; done"]);
+  assert.equal(d.code, 0, d.stderr);
+  const cid = d.json.command_id;
+  assert.equal(d.json.status, "running");
+  const l = fibre(["logs", SBX, cid, "-f"]);
+  assert.equal(l.stdout, "tick 1\ntick 2\ntick 3\n");
+  const list = fibre(["commands", SBX, "--json"]);
+  assert.ok(list.json.some((c) => c.command_id === cid && c.status === "exited"));
+  const long = fibre(["exec", SBX, "--detach", "--json", "--", "sleep", "300"]).json.command_id;
+  const k = fibre(["kill", SBX, long, "--json"]);
+  assert.equal(k.json.status, "killed");
+});
+
+await test("a kept server: exec --detach --keep", () => {
+  const d = fibre(["exec", SBX, "--detach", "--keep", "--json", "--", "python3", "-m", "http.server", "8000"]);
+  assert.equal(d.code, 0, d.stderr);
+  assert.equal(d.json.status, "detached");
+  assert.ok(d.json.pid);
+  const r = fibre(["exec", SBX, "for i in $(seq 1 20); do curl -sf -o /dev/null localhost:8000 && echo up && break; sleep 1; done"]);
+  assert.equal(r.stdout.trim(), "up");
+  fibre(["kill", SBX, d.json.command_id]);
+});
+
+await test("shell: commands in, output and exit code back (no terminal)", () => {
+  const r = fibre(["shell", SBX], { input: "echo shell-says-hi\nexit 7\n", timeout: 120 });
+  assert.match(r.stdout, /shell-says-hi/);
+  assert.equal(r.code, 7, r.stderr);
+});
+
+await test("url, and browser links", () => {
+  const u = fibre(["url", SBX, "--json"]);
+  assert.match(u.json.url, /^https:\/\//);
+  const b = fibre(["browser", SBX, "--json"]);
+  assert.equal(b.code, 0, b.stderr);
+  assert.match(b.json.cdp_url, /^wss?:\/\//);
+  assert.match(b.json.live_view_url, /^https?:\/\//);
+});
+
+await test("update: lifetime and labels", () => {
+  const r = fibre(["update", SBX, "--lifetime", "30m", "--label", `run=${RUN}`, "--label", "state=updated", "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.json.labels.state, "updated");
+});
+
+await test("snapshot create, create --snapshot, list, delete", () => {
+  const name = `cli-${RUN}`;
+  fibre(["exec", SBX, "--", "sh", "-c", "echo from-snapshot > /work/marker"]);
+  const t = fibre(["snapshot", "create", name, "--from", SBX, "--json"]);
+  assert.equal(t.code, 0, t.stderr);
+  cleanup.snapshots.add(name);
+  assert.ok(t.json.size_bytes > 0 && typeof t.json.monthly_cost_usd === "number");
+  const copy = fibre(["create", "--snapshot", name, "--label", `run=${RUN}`, "--json"]);
+  assert.equal(copy.code, 0, copy.stderr);
+  cleanup.sandboxes.add(copy.json.id);
+  assert.equal(fibre(["exec", copy.json.id, "--", "cat", "/work/marker"]).stdout, "from-snapshot\n");
+  assert.ok(fibre(["snapshot", "list", "--json"]).json.some((x) => x.name === name));
+  assert.equal(fibre(["delete", copy.json.id]).code, 0);
+  cleanup.sandboxes.delete(copy.json.id);
+  assert.equal(fibre(["snapshot", "delete", name]).code, 0);
+  cleanup.snapshots.delete(name);
+});
+
+await test("key create (bound to one sandbox), list, revoke", () => {
+  const k = fibre(["key", "create", `cli-${RUN}`, "--scope", "sandboxes.*", "--sandbox", SBX, "--expires", "1h", "--json"]);
+  assert.equal(k.code, 0, k.stderr);
+  cleanup.keys.add(k.json.id);
+  assert.equal(k.json.resource, SBX);
+  const own = fibre(["exec", SBX, "--", "echo", "bound"], { env: { FIBRE_API_KEY: k.json.key } });
+  assert.equal(own.stdout, "bound\n");
+  const other = fibre(["list"], { env: { FIBRE_API_KEY: k.json.key } });
+  assert.equal(other.code, 3);
+  assert.ok(fibre(["key", "list", "--json"]).json.some((x) => x.id === k.json.id));
+  assert.equal(fibre(["key", "revoke", k.json.id]).code, 0);
+  cleanup.keys.delete(k.json.id);
+});
+
+await test("usage --json", () => {
+  const r = fibre(["usage", "--json"]);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(typeof r.json.spend.this_month, "number");
+});
+
+await test("an API error: exit 3, with its code", () => {
+  const r = fibre(["get", "sbx-0000000000", "--json"]);
+  assert.equal(r.code, 3);
+  assert.equal(r.json.error.code, "sandbox_not_found");
+});
+
+await test("run --rm: a fresh sandbox, the command's exit code, deleted after", () => {
+  const r = fibre(["run", "--rm", "--label", `run=${RUN}`, "--json", "--", "python3", "-c", "import sys; print(6 * 7); sys.exit(5)"]);
+  assert.equal(r.code, 5, r.stderr);
+  assert.equal(r.json.stdout, "42\n");
+  assert.equal(r.json.deleted, true);
+  assert.equal(fibre(["get", r.json.sandbox]).code, 3);
+});
+
+await test("secrets: set from a pipe, listed by name, given to one command or to a sandbox, deleted", () => {
+  const name = `CLI_E2E_${Date.now()}`;
+  const value = `v-${Math.random().toString(36).slice(2)}`;
+  const set = fibre(["secret", "set", name, "--json"], { input: value + "\n" });
+  assert.equal(set.code, 0, set.stderr);
+  assert.equal(set.json.name, name);
+  assert.ok(!set.stdout.includes(value), "the value is not printed");
+  const list = fibre(["secret", "list", "--json"]);
+  assert.ok(list.json.some((x) => x.name === name));
+  assert.ok(!list.stdout.includes(value));
+  assert.equal(fibre(["exec", SBX, "--", "sh", "-c", `printenv ${name} || echo absent`]).stdout, "absent\n");
+  const one = fibre(["exec", SBX, "--secret", name, "--", "printenv", name]);
+  assert.equal(one.stdout, `${value}\n`, one.stderr);
+  const named = fibre(["create", "--secret", name, "--label", `run=${RUN}`, "--lifetime", "10m", "--json"]);
+  assert.equal(named.code, 0, named.stderr);
+  cleanup.sandboxes.add(named.json.id);
+  assert.deepEqual(named.json.secrets, [name]);
+  assert.equal(fibre(["exec", named.json.id, "--", "printenv", name]).stdout, `${value}\n`);
+  assert.equal(fibre(["delete", named.json.id]).code, 0);
+  cleanup.sandboxes.delete(named.json.id);
+  const unknown = fibre(["exec", SBX, "--secret", `${name}_NONE`, "--json", "--", "env"]);
+  assert.equal(unknown.code, 3);
+  assert.equal(unknown.json.error.code, "secret_not_found");
+  assert.equal(fibre(["secret", "set", name], { input: "" }).code, 2);
+  assert.equal(fibre(["secret", "delete", name]).code, 0);
+  assert.equal(fibre(["secret", "delete", name, "--json"]).json.error.code, "secret_not_found");
+});
+
+await test("delete", () => {
+  assert.equal(fibre(["delete", SBX]).code, 0);
+  cleanup.sandboxes.delete(SBX);
+});
+
+// clean up whatever a failed test left
+for (const id of cleanup.sandboxes) fibre(["delete", id]);
+for (const name of cleanup.snapshots) fibre(["snapshot", "delete", name]);
+for (const id of cleanup.keys) fibre(["key", "revoke", id]);
+rmSync(work, { recursive: true, force: true });
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

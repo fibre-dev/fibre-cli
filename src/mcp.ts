@@ -1,0 +1,430 @@
+import { existsSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { McpServer } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import * as z from "zod";
+import { FibreError, Sandbox, type Fibre } from "@fibre-dev/sdk";
+import { CliError, client, type GlobalOptions } from "./context.js";
+import { copyIn, copyOut } from "./copy.js";
+import { killCommand, startCommand, streamOutput, writeStdin, closeStdin, type CommandStatus } from "./stream.js";
+import { VERSION } from "./version.js";
+
+const INSTRUCTIONS = `Fibre runs isolated Linux sandboxes in the cloud, for running code, tests, builds and servers away from this machine.
+The usual flow: create_sandbox (give it a lifetime), put code in with upload or write_file, run_command, get_command for output of long commands, get_url for a server's public address, delete_sandbox when finished.
+Sandboxes sleep when nobody uses them and wake on the next call, with their files and memory. They cost money while they run, so delete them when the work is done. Paths in a sandbox are absolute.`;
+
+/** How long `run_command` and `get_command` wait before handing back a command that is still running. */
+const DEFAULT_WAIT = 45;
+/** The most output text one result carries, per stream; the rest is cut from the middle. */
+const MAX_OUT = { stdout: 16_000, stderr: 8_000 };
+const MAX_READ = 100_000;
+
+type Result = { content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
+
+const json = (value: Record<string, unknown>, text?: string): Result => ({
+  content: [{ type: "text", text: text ?? JSON.stringify(value, null, 2) }],
+  structuredContent: value,
+});
+
+/** A failure as a result the model reads and can act on, never a protocol error. */
+function failure(e: unknown): Result {
+  let text: string;
+  if (e instanceof FibreError) {
+    text = `${e.message}${e.code ? ` (${e.code}` + (e.status ? `, HTTP ${e.status})` : ")") : ""}`;
+    if (e.status === 401) text += "\nThe API key was rejected. Ask the user to run `fibre login` in a terminal, then try again.";
+    else if (e.status === 404) text += "\nCheck the ID: list_sandboxes shows the sandboxes that exist.";
+    if (e.requestId) text += `\nRequest ID: ${e.requestId}`;
+  } else if (e instanceof CliError) {
+    text = e.code === "not_signed_in" ? "Fibre is not signed in on this machine. Ask the user to run `fibre login` in a terminal (or set FIBRE_API_KEY), then try again." : e.message;
+  } else text = e instanceof Error ? e.message : String(e);
+  return { content: [{ type: "text", text }], isError: true };
+}
+
+/** Keep the start and the end of a long output, and say how much was cut. */
+function clip(s: string, max: number): { text: string; cut: number } {
+  if (s.length <= max) return { text: s, cut: 0 };
+  const head = Math.floor(max * 0.25);
+  const cut = s.length - max;
+  return { text: `${s.slice(0, head)}\n… [${cut.toLocaleString("en-US")} characters cut] …\n${s.slice(s.length - (max - head))}`, cut };
+}
+
+function summary(d: any): Record<string, unknown> {
+  return {
+    id: d.id,
+    status: d.status,
+    runtime: d.runtime,
+    image: d.image,
+    size: `${d.cpu_cores} vCPU, ${Math.round(d.memory_mb / 1024)} GB memory, ${d.disk_gb} GB disk`,
+    url: d.url,
+    labels: d.labels ?? {},
+    secrets: d.secrets ?? [],
+    idle_timeout_sec: d.idle_timeout_sec,
+    expires_at: d.expires_at,
+  };
+}
+
+/** Follow a command's output for up to `wait` seconds and describe where it stands. */
+async function collect(fibre: Fibre, sandbox: string, id: string, wait: number, from = { stdout: 0, stderr: 0 }): Promise<Result> {
+  const out: Buffer[] = [];
+  const err: Buffer[] = [];
+  const started = Date.now();
+  const end = await streamOutput(fibre, sandbox, id, {
+    out: (b) => out.push(b),
+    err: (b) => err.push(b),
+    signal: AbortSignal.timeout(Math.max(1, wait) * 1000),
+    from,
+  });
+  const stdout = clip(Buffer.concat(out).toString("utf8"), MAX_OUT.stdout);
+  const stderr = clip(Buffer.concat(err).toString("utf8"), MAX_OUT.stderr);
+  const running = end.status === "running";
+  const value = {
+    command_id: id,
+    status: end.status,
+    exit_code: end.exit_code,
+    stdout: stdout.text,
+    stderr: stderr.text,
+    stdout_offset: end.offsets.stdout,
+    stderr_offset: end.offsets.stderr,
+    characters_cut: stdout.cut + stderr.cut,
+  };
+  const head = running
+    ? `Still running after ${Math.round((Date.now() - started) / 1000)} s: command ${id}. Call get_command with sandbox_id, command_id "${id}", stdout_offset ${end.offsets.stdout} and stderr_offset ${end.offsets.stderr} to read on, or kill_command to stop it.`
+    : `Command ${id} ${end.status}${end.exit_code !== null ? ` with exit code ${end.exit_code}` : ""}.`;
+  const text = [head, stdout.text && `\nstdout:\n${stdout.text}`, stderr.text && `\nstderr:\n${stderr.text}`].filter(Boolean).join("\n");
+  return json(value, text);
+}
+
+/** A local path the agent gave, resolved inside `root`; anything that leads outside it is refused. */
+function local(root: string, p: string): string {
+  const full = resolve(root, p);
+  let probe = full;
+  while (!existsSync(probe) && dirname(probe) !== probe) probe = dirname(probe);
+  const rel = relative(realpathSync(root), resolve(realpathSync(probe), relative(probe, full)));
+  if (rel.startsWith("..") || isAbsolute(rel)) throw new CliError(`${p} is outside the folder this server works in (${root}). Use a path inside it.`);
+  return full;
+}
+
+const id = z.string().describe('The sandbox\'s ID, such as "sbx-1a2b3c4d5e"');
+
+export function buildServer(g: () => GlobalOptions, root: string): McpServer {
+  const server = new McpServer({ name: "fibre", version: VERSION }, { instructions: INSTRUCTIONS });
+  const tool = <S extends z.ZodObject>(
+    name: string,
+    config: { title: string; description: string; inputSchema: S; annotations?: Record<string, boolean> },
+    run: (args: z.infer<S>, fibre: Fibre) => Promise<Result>,
+  ) =>
+    server.registerTool(name, config as any, (async (args: z.infer<S>) => {
+      try {
+        return await run(args, client(g()));
+      } catch (e) {
+        return failure(e);
+      }
+    }) as any);
+
+  tool(
+    "create_sandbox",
+    {
+      title: "Create a sandbox",
+      description:
+        "Start a new isolated Linux sandbox and return its ID. Every option is optional; with none it starts Fibre's default image (Linux with a shell, Python, Node, git and a browser). It is deleted when its lifetime ends (1 hour unless set).",
+      inputSchema: z.object({
+        image: z.string().optional().describe("A container image to start from, such as node:22 or python:3.12"),
+        size: z.enum(["small", "default", "large", "xlarge"]).optional().describe("How much machine"),
+        runtime: z.enum(["standard", "vm"]).optional().describe("Leave out to let Fibre choose; vm is a full virtual machine"),
+        needs: z.array(z.enum(["docker", "fuse", "cgroups", "loop", "iptables", "browser", "desktop"])).optional().describe("What it must be able to do; Fibre picks a runtime that can"),
+        snapshot: z.string().optional().describe("Start from this snapshot, already running where it was saved"),
+        labels: z.record(z.string(), z.string()).optional().describe("Labels to find it again, such as {\"task\": \"tests\"}"),
+        env: z.record(z.string(), z.string()).optional().describe("Environment variables for every command"),
+        secrets: z.array(z.string()).optional().describe("Stored secrets every command in it gets as environment variables, by name (the user sets them with `fibre secret set`); prefer secrets on run_command"),
+        lifetime_sec: z.number().int().positive().optional().describe("Seconds until it is deleted (3600 unless set, at most 86400)"),
+        idle_timeout_sec: z.number().int().min(0).optional().describe("Quiet seconds before it sleeps (300 unless set; 0 never sleeps)"),
+        port: z.number().int().optional().describe("The port its public URL serves"),
+        allow_hosts: z.array(z.string()).optional().describe("The only hosts it may reach, such as [\"pypi.org\", \"*.github.com\"]"),
+        no_network: z.boolean().optional().describe("No network access at all"),
+      }),
+    },
+    async (a, fibre) => {
+      const sbx = await Sandbox.create(
+        {
+          image: a.image,
+          size: a.size,
+          runtime: a.runtime,
+          needs: a.needs,
+          snapshot: a.snapshot,
+          labels: a.labels,
+          env: a.env,
+          secrets: a.secrets,
+          lifetime: a.lifetime_sec,
+          idleTimeout: a.idle_timeout_sec,
+          exposedPort: a.port,
+          network: a.no_network ? { block: true } : a.allow_hosts ? { allow: a.allow_hosts } : undefined,
+        },
+        fibre,
+      );
+      return json(summary(sbx.data));
+    },
+  );
+
+  tool(
+    "list_sandboxes",
+    {
+      title: "List sandboxes",
+      description: "List your sandboxes, newest first, optionally only those with the given labels.",
+      inputSchema: z.object({
+        labels: z.record(z.string(), z.string()).optional().describe("Only sandboxes with all of these labels"),
+        limit: z.number().int().min(1).max(200).optional().describe("At most this many (50 unless set)"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async (a, fibre) => {
+      const rows: Record<string, unknown>[] = [];
+      for await (const s of Sandbox.list({ labels: a.labels }, fibre)) {
+        rows.push(summary(s.data));
+        if (rows.length >= (a.limit ?? 50)) break;
+      }
+      return json({ sandboxes: rows });
+    },
+  );
+
+  tool(
+    "get_sandbox",
+    {
+      title: "Get a sandbox",
+      description: "Show one sandbox: its status, size, public URL, labels and when it is deleted. Reading it does not wake it.",
+      inputSchema: z.object({ sandbox_id: id }),
+      annotations: { readOnlyHint: true },
+    },
+    async (a, fibre) => json(summary((await Sandbox.get(a.sandbox_id, fibre)).data)),
+  );
+
+  tool(
+    "delete_sandbox",
+    {
+      title: "Delete a sandbox",
+      description: "Delete a sandbox with its files and memory. This cannot be undone.",
+      inputSchema: z.object({ sandbox_id: id }),
+      annotations: { destructiveHint: true, idempotentHint: true },
+    },
+    async (a, fibre) => {
+      await (await Sandbox.get(a.sandbox_id, fibre)).delete();
+      return json({ deleted: a.sandbox_id });
+    },
+  );
+
+  tool(
+    "run_command",
+    {
+      title: "Run a command",
+      description: `Run a shell command line in a sandbox (with sh -c, so pipes, && and redirects work) and return its exit code and output. It waits up to wait_sec (${DEFAULT_WAIT} unless set); a command still running then keeps running, and the result gives its command_id for get_command. With background, it returns at once: use that for servers and watchers. Long output is cut in the middle.`,
+      inputSchema: z.object({
+        sandbox_id: id,
+        command: z.string().describe('The command line, such as "npm test" or "cd /work && python3 main.py"'),
+        cwd: z.string().optional().describe("The folder to run it in (an absolute path)"),
+        env: z.record(z.string(), z.string()).optional().describe("Extra environment variables for this command"),
+        secrets: z.array(z.string()).optional().describe("Stored secrets this command alone gets as environment variables, by name (the user sets them with `fibre secret set`). Do not print their values: output is returned to you"),
+        stdin: z.string().optional().describe("Text passed to the command's standard input"),
+        timeout_sec: z.number().int().positive().optional().describe("Stop the command after this many seconds"),
+        wait_sec: z.number().int().min(1).max(300).optional().describe(`Seconds to wait for it to finish before returning (${DEFAULT_WAIT} unless set)`),
+        background: z.boolean().optional().describe("Start it and return at once, without waiting"),
+        keep: z.boolean().optional().describe("With background: keep it running while the sandbox sleeps and after it wakes (for servers)"),
+      }),
+    },
+    async (a, fibre) => {
+      const started = await startCommand(fibre, a.sandbox_id, {
+        command: ["sh", "-c", a.command],
+        cwd: a.cwd,
+        env: a.env,
+        secrets: a.secrets,
+        stdin: a.stdin !== undefined,
+        keep: !!a.keep,
+        timeout_sec: a.timeout_sec,
+      });
+      if (a.stdin !== undefined) {
+        await writeStdin(fibre, a.sandbox_id, started.command_id, new TextEncoder().encode(a.stdin));
+        await closeStdin(fibre, a.sandbox_id, started.command_id);
+      }
+      if (a.background)
+        return json(
+          { command_id: started.command_id, status: started.status },
+          `Started command ${started.command_id} in the background. Read its output with get_command; stop it with kill_command.`,
+        );
+      return collect(fibre, a.sandbox_id, started.command_id, a.wait_sec ?? DEFAULT_WAIT);
+    },
+  );
+
+  tool(
+    "get_command",
+    {
+      title: "Get a command's output",
+      description:
+        "A command's status, exit code and output. Pass the offsets from the last result to read only what came after it. With wait_sec, it waits for the command to finish (up to that many seconds) while collecting output.",
+      inputSchema: z.object({
+        sandbox_id: id,
+        command_id: z.string().describe("The command's ID, from run_command"),
+        stdout_offset: z.number().int().min(0).optional().describe("Bytes of stdout already read (0 unless set)"),
+        stderr_offset: z.number().int().min(0).optional().describe("Bytes of stderr already read (0 unless set)"),
+        wait_sec: z.number().int().min(1).max(300).optional().describe("Seconds to wait for it to finish (1 unless set: just what is there now)"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async (a, fibre) =>
+      collect(fibre, a.sandbox_id, a.command_id, a.wait_sec ?? 1, { stdout: a.stdout_offset ?? 0, stderr: a.stderr_offset ?? 0 }),
+  );
+
+  tool(
+    "kill_command",
+    {
+      title: "Stop a command",
+      description: "Stop a running command: it gets the signal (TERM unless set), then KILL if it has not ended a few seconds later.",
+      inputSchema: z.object({
+        sandbox_id: id,
+        command_id: z.string().describe("The command's ID, from run_command"),
+        signal: z.enum(["TERM", "INT", "KILL", "HUP"]).optional(),
+      }),
+      annotations: { destructiveHint: true, idempotentHint: true },
+    },
+    async (a, fibre) => {
+      const r: CommandStatus = await killCommand(fibre, a.sandbox_id, a.command_id, a.signal ?? "TERM");
+      return json({ command_id: a.command_id, status: r.status, exit_code: r.exit_code });
+    },
+  );
+
+  tool(
+    "write_file",
+    {
+      title: "Write a file",
+      description: "Write a text file in a sandbox, creating its folders and replacing a file that is there. For a whole folder from this machine, use upload.",
+      inputSchema: z.object({
+        sandbox_id: id,
+        path: z.string().describe("An absolute path, such as /work/app/main.py"),
+        content: z.string().describe("The file's full content"),
+        mode: z.string().optional().describe('Permissions in octal, such as "755" for a script'),
+      }),
+      annotations: { idempotentHint: true },
+    },
+    async (a, fibre) => {
+      const sbx = await Sandbox.get(a.sandbox_id, fibre);
+      const r = await sbx.files.write(a.path, a.content, { mode: a.mode });
+      return json({ path: r.path, size: r.size });
+    },
+  );
+
+  tool(
+    "read_file",
+    {
+      title: "Read a file",
+      description: `Read a text file in a sandbox (up to ${MAX_READ.toLocaleString("en-US")} bytes unless set). A binary file is reported, not shown: use download for it.`,
+      inputSchema: z.object({
+        sandbox_id: id,
+        path: z.string().describe("An absolute path"),
+        max_bytes: z.number().int().min(1).max(1_000_000).optional().describe("Read at most this many bytes"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async (a, fibre) => {
+      const sbx = await Sandbox.get(a.sandbox_id, fibre);
+      const bytes = Buffer.from(await sbx.files.readBytes(a.path));
+      if (bytes.subarray(0, 8192).includes(0))
+        return json({ path: a.path, size: bytes.length, binary: true }, `${a.path} is a binary file (${bytes.length.toLocaleString("en-US")} bytes); use download to copy it to this machine.`);
+      const max = a.max_bytes ?? MAX_READ;
+      const text = bytes.subarray(0, max).toString("utf8");
+      const more = bytes.length > max ? `\n… [the file is ${bytes.length.toLocaleString("en-US")} bytes; showing the first ${max.toLocaleString("en-US")}]` : "";
+      return json({ path: a.path, size: bytes.length, content: text, truncated: bytes.length > max }, text + more);
+    },
+  );
+
+  tool(
+    "list_files",
+    {
+      title: "List files",
+      description: "List a folder in a sandbox: each entry's name, type (file, dir or symlink), size and modification time.",
+      inputSchema: z.object({
+        sandbox_id: id,
+        path: z.string().describe("An absolute folder path"),
+        limit: z.number().int().min(1).max(1000).optional().describe("At most this many entries"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async (a, fibre) => {
+      const sbx = await Sandbox.get(a.sandbox_id, fibre);
+      const r = await sbx.files.list(a.path, { limit: a.limit });
+      return json({ path: r.path, entries: r.entries, truncated: r.truncated });
+    },
+  );
+
+  tool(
+    "get_url",
+    {
+      title: "Get the public URL",
+      description:
+        "The sandbox's public HTTPS address. It serves the port set with port in create_sandbox; a visit wakes a sleeping sandbox. Start the server with run_command and background first.",
+      inputSchema: z.object({ sandbox_id: id }),
+      annotations: { readOnlyHint: true },
+    },
+    async (a, fibre) => {
+      const sbx = await Sandbox.get(a.sandbox_id, fibre);
+      return json({ url: sbx.url, hostname: sbx.hostname });
+    },
+  );
+
+  tool(
+    "create_snapshot",
+    {
+      title: "Take a snapshot",
+      description:
+        "Save a running sandbox's whole state, its files, memory and running programs, as a snapshot. create_sandbox with snapshot then starts new sandboxes from it, exactly where it was. The sandbox keeps running. A snapshot is kept, and counts toward the account's storage, until it is deleted.",
+      inputSchema: z.object({
+        sandbox_id: id,
+        name: z.string().describe("The snapshot's name: lowercase letters, digits and -"),
+      }),
+    },
+    async (a, fibre) => {
+      const s = await (await Sandbox.get(a.sandbox_id, fibre)).snapshot({ name: a.name });
+      return json({ name: s.name, size_bytes: s.sizeBytes, monthly_cost_usd: s.monthlyCostUsd });
+    },
+  );
+
+  tool(
+    "upload",
+    {
+      title: "Upload to a sandbox",
+      description: `Copy a file or a whole folder from this machine into a sandbox, in one call. The local path is relative to ${root} and must stay inside it.`,
+      inputSchema: z.object({
+        sandbox_id: id,
+        local_path: z.string().describe('A file or folder on this machine, such as "." or "src"'),
+        sandbox_path: z.string().describe("Where it goes in the sandbox (an absolute path), such as /work/app"),
+      }),
+      annotations: { idempotentHint: true },
+    },
+    async (a, fibre) => {
+      const r = await copyIn(fibre, a.sandbox_id, local(root, a.local_path), a.sandbox_path);
+      return json({ sandbox_path: r.path, bytes: r.bytes });
+    },
+  );
+
+  tool(
+    "download",
+    {
+      title: "Download from a sandbox",
+      description: `Copy a file or folder from a sandbox to this machine, replacing files of the same name. The local path is relative to ${root} and must stay inside it.`,
+      inputSchema: z.object({
+        sandbox_id: id,
+        sandbox_path: z.string().describe("A file or folder in the sandbox (an absolute path)"),
+        local_path: z.string().describe('Where it goes on this machine, such as "out" or "report.json"'),
+      }),
+      annotations: { destructiveHint: true, idempotentHint: true },
+    },
+    async (a, fibre) => {
+      const r = await copyOut(fibre, a.sandbox_id, a.sandbox_path, local(root, a.local_path));
+      return json({ local_path: relative(root, r.path) || ".", bytes: r.bytes });
+    },
+  );
+
+  return server;
+}
+
+/** Serve the tools on stdin/stdout until the agent closes the connection. Nothing else may be written to stdout. */
+export function serve(g: () => GlobalOptions, root: string): void {
+  serveStdio(() => buildServer(g, root));
+  process.stderr.write(`fibre ${VERSION}: MCP server ready on stdio, local files limited to ${root}\n`);
+}

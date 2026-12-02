@@ -1,0 +1,44 @@
+# The fibre CLI
+
+Add `--json` to any command for one JSON result on stdout; errors are JSON too, under `"error"`. Exit codes: `0`
+success, `1` failure, `2` usage error, `3` API error, `4` not signed in or a rejected key. `fibre exec` and
+`fibre run` exit with the command's own code.
+
+```bash
+fibre whoami --json                                   # signed in? which account?
+
+# start a sandbox and keep its ID
+SBX=$(fibre create --label task=tests --lifetime 30m --json | jq -r .id)
+
+fibre cp ./app "$SBX:/work/app"                       # a folder in
+fibre exec "$SBX" --cwd /work/app -- npm ci           # output streams; exit code passed through
+fibre exec "$SBX" --cwd /work/app --json -- npm test  # {"exit_code": …, "stdout": …, "stderr": …}
+fibre cp "$SBX:/work/app/coverage" ./coverage         # a folder out
+
+# a server at a public URL
+SBX=$(fibre create --port 3000 --json | jq -r .id)
+fibre exec "$SBX" --detach --keep -- node /work/app/server.js
+fibre url "$SBX"
+
+# background work
+CMD=$(fibre exec "$SBX" --detach --json -- make build | jq -r .command_id)
+fibre logs "$SBX" "$CMD" -f
+fibre kill "$SBX" "$CMD"
+
+fibre run --rm -- python3 -c "print(6 * 7)"           # one command in a fresh sandbox, deleted after
+fibre delete "$SBX"
+```
+
+| Command | What it does |
+|---|---|
+| `fibre create` | `--size small\|default\|large\|xlarge`, `--image`, `--runtime standard\|vm`, `--needs docker,…`, `--snapshot`, `--label k=v`, `--env K=V`, `--secret NAME`, `--lifetime 30m`, `--idle-timeout 2m`, `--port`, `--allow hosts`, `--no-network` |
+| `fibre list`, `get`, `update`, `delete` | find, inspect, change (`--lifetime`, `--idle-timeout`, `--label`) and delete sandboxes |
+| `fibre exec <id> -- <cmd>` | `-i` passes stdin, `--cwd`, `--env`, `--secret NAME`, `--timeout`, `--detach`, `--keep` |
+| `fibre run -- <cmd>` | create options plus `--rm` |
+| `fibre cp <from> <to>` | files and folders; the sandbox side is written `<id>:/path` |
+| `fibre commands`, `logs`, `kill` | background commands |
+| `fibre url`, `browser`, `desktop` | the public address, the browser's links, the desktop link |
+| `fibre snapshot create <name> --from <id>` | save a sandbox's whole state with its memory; `fibre create --snapshot <name>` starts new sandboxes from it |
+| `fibre secret set NAME` (value from a pipe or a hidden prompt), `list`, `delete` | stored secrets; `fibre exec <id> --secret NAME -- …` gives one to that command only, `fibre create --secret NAME` to every command |
+
+Docs: https://fibre.dev/docs/sdks/cli

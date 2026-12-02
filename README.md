@@ -1,0 +1,128 @@
+# Fibre CLI
+
+The command line for [Fibre](https://fibre.dev): start isolated Linux sandboxes, run commands in them with their
+output live in your terminal, open a shell, and copy files in and out. Sandboxes sleep with their memory when
+nobody uses them and wake on the next command, so you only pay while they work.
+
+## Install
+
+**macOS and Linux:**
+
+```bash
+curl -fsSL https://fibre.dev/install.sh | sh
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://fibre.dev/install.ps1 | iex
+```
+
+Both install a single standalone `fibre` program, after checking its SHA-256 checksum. Nothing else is needed.
+
+**With npm** (Node.js 20 or later):
+
+```bash
+npm install -g @fibre-dev/cli
+```
+
+## Sign in
+
+```bash
+fibre login
+```
+
+`fibre login` asks for an API key, which you create in the Fibre dashboard under **API keys**. The key is saved for
+the next commands, readable only by you. In CI and scripts, set `FIBRE_API_KEY` instead, or pipe the key in:
+
+```bash
+echo "$FIBRE_API_KEY" | fibre login --stdin
+```
+
+## Use it
+
+```bash
+# run one command in a fresh sandbox, then delete it; the exit code is the command's
+fibre run --rm -- python3 -c "print(6 * 7)"
+
+# start a sandbox and keep it
+fibre create --label project=demo --lifetime 2h
+fibre exec sbx-1a2b3c4d5e -- npm test
+fibre shell sbx-1a2b3c4d5e
+
+# copy a folder in, and a result out
+fibre cp ./app sbx-1a2b3c4d5e:/work/app
+fibre cp sbx-1a2b3c4d5e:/work/app/report.json .
+
+# a server that keeps running, at the sandbox's public address
+fibre create --port 3000
+fibre exec sbx-1a2b3c4d5e --detach --keep -- node server.js
+fibre open sbx-1a2b3c4d5e
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `fibre login`, `logout`, `whoami` | Sign in with an API key, sign out, show the account in use |
+| `fibre create` | Start a sandbox: `--size`, `--image`, `--runtime`, `--needs`, `--snapshot`, `--label`, `--env`, `--lifetime`, `--idle-timeout`, `--port`, `--allow`, `--no-network`; `--shell` opens a shell |
+| `fibre list`, `get`, `update`, `delete` | Find, inspect, change and delete sandboxes |
+| `fibre run -- <cmd>` | Start a sandbox and run one command in it; `--rm` deletes it after |
+| `fibre exec <id> -- <cmd>` | Run a command in a sandbox; `-i` passes your input in; `--detach` runs it in the background; `--keep` keeps it running across sleep |
+| `fibre shell <id>` | An interactive shell |
+| `fibre cp <from> <to>` | Copy files and folders; write the sandbox side as `<id>:/path` |
+| `fibre commands`, `logs`, `kill` | List background commands, read or follow their output, stop them |
+| `fibre url`, `open`, `browser`, `desktop` | The sandbox's public address, its browser's links, its desktop's link |
+| `fibre snapshot create`, `list`, `delete` | Save a sandbox's whole state with its memory, and start new sandboxes from it |
+| `fibre secret set`, `list`, `delete` | Store secrets, encrypted; `--secret NAME` on `exec` gives one to that command, on `create` to every command in the sandbox |
+| `fibre key create`, `list`, `revoke` | API keys, including keys that work on one sandbox only |
+| `fibre usage` | What you have spent, and how close you are to your plan's limits |
+
+Run `fibre <command> --help` for every option.
+
+## For coding agents
+
+The CLI includes an MCP server, so a coding agent can run tests, builds, servers and untrusted code in sandboxes
+instead of on your machine. Add it to your agent once; the agent then starts `fibre mcp` itself, signed in with your
+`fibre login` key (no key in the agent's settings):
+
+```bash
+fibre mcp add claude      # or: codex, cursor, opencode
+fibre mcp config          # the JSON block for any other agent
+fibre skill install       # the Fibre skill: when to use a sandbox, and how
+```
+
+The tools: `create_sandbox`, `list_sandboxes`, `get_sandbox`, `delete_sandbox`, `run_command`, `get_command`,
+`kill_command`, `write_file`, `read_file`, `list_files`, `upload`, `download`, `get_url`, `create_snapshot`.
+`upload` and `download` work only inside the folder the server was started in. The skill's source is in
+[`skills/fibre`](skills/fibre).
+
+## For scripts and agents
+
+- **`--json`** on any command prints its result as JSON. Errors are JSON too, under `"error"`.
+- **Exit codes:** `0` success, `1` a failure, `2` a usage error, `3` an API error, `4` not signed in or a rejected
+  key. `fibre run` and `fibre exec` exit with the command's own exit code.
+- **No colour** when the output is not a terminal, or when `NO_COLOR` is set.
+
+## Configuration
+
+| | |
+|---|---|
+| `FIBRE_API_KEY` | The API key (`FIBRE_TOKEN` also works); it takes precedence over `fibre login` |
+| `FIBRE_API_URL` | The API's address, `https://api.fibre.dev` unless set |
+| `FIBRE_CONFIG_DIR` | Where `fibre login` saves the key: `~/.config/fibre` on macOS and Linux, `%APPDATA%\fibre` on Windows |
+
+## Build from source
+
+```bash
+npm install
+npm run build          # dist/, for Node.js
+npm run binaries       # release/: a standalone program per system (needs Bun)
+FIBRE_API_KEY=… npm test
+```
+
+`npm test` drives the CLI against a real Fibre API and deletes everything it creates.
+
+## License
+
+MIT
