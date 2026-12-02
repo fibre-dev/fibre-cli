@@ -15,7 +15,7 @@ export function withCreateOptions(cmd: Command): Command {
     .option("--label <key=value>", "a label to find it again (repeat for more)", collect)
     .option("--env <KEY=VALUE>", "an environment variable for every command (repeat for more)", collect)
     .option("--secret <NAME>", "a stored secret every command in it gets as an environment variable (repeat for more; to give it to one command only, use fibre exec --secret)", collect)
-    .option("--lifetime <duration>", "how long it lives before it is deleted, such as 30m or 2h (1h if left out)")
+    .option("--lifetime <duration>", "delete it automatically after this long, such as 2h or 30d (left out, it is kept until you delete it)")
     .option("--idle-timeout <duration>", "quiet time before it sleeps, such as 2m (5m if left out; 0 never sleeps)")
     .option("--port <port>", "the port its public URL serves", (v) => Number(v))
     .option("--allow <hosts>", "the only hosts it may reach, comma-separated (such as pypi.org,*.github.com)", list)
@@ -55,7 +55,7 @@ export function printSandbox(d: any): void {
     ["url", d.url],
     ["labels", labelsOf(d.labels)],
     ["sleeps after", d.idle_timeout_sec === 0 ? "never" : `${d.idle_timeout_sec}s idle`],
-    ["deleted", d.expires_at ? `${relative(d.expires_at)} (${d.expires_at})` : undefined],
+    ["deleted", d.expires_at ? `${relative(d.expires_at)} (${d.expires_at})` : dim("when you delete it (no lifetime)")],
   ]);
 }
 
@@ -88,7 +88,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
       if (!rows.length) return void process.stdout.write("No sandboxes. Start one with `fibre create`.\n");
       printTable(
         ["ID", "STATUS", "RUNTIME", "SIZE", "LABELS", "DELETED"],
-        rows.map((d) => [d.id, status(d.status), d.runtime, sizeOf(d), labelsOf(d.labels), relative(d.expires_at)]),
+        rows.map((d) => [d.id, status(d.status), d.runtime, sizeOf(d), labelsOf(d.labels), d.expires_at ? relative(d.expires_at) : "-"]),
       );
     });
 
@@ -105,13 +105,14 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .command("update")
     .description("Change a sandbox's lifetime, idle timeout or labels")
     .argument("<id>", "the sandbox's ID")
-    .option("--lifetime <duration>", "a new lifetime, counted from now (up to 1d)")
+    .option("--lifetime <duration>", "a new lifetime, counted from now, such as 2h or 30d")
+    .option("--no-lifetime", "remove its lifetime: kept until you delete it")
     .option("--idle-timeout <duration>", "quiet time before it sleeps (0 never sleeps)")
     .option("--label <key=value>", "replaces all its labels (repeat for more)", collect)
     .action(async (id, o) => {
       const sbx = await Sandbox.get(id, client(g()));
       await sbx.update({
-        lifetime: o.lifetime !== undefined ? seconds(o.lifetime) : undefined,
+        lifetime: o.lifetime === false ? null : o.lifetime !== undefined ? seconds(o.lifetime) : undefined,
         idleTimeout: o.idleTimeout !== undefined ? seconds(o.idleTimeout) : undefined,
         labels: pairs(o.label, "--label"),
       });

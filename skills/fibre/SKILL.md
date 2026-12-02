@@ -9,7 +9,7 @@ metadata:
 # Fibre sandboxes
 
 A Fibre sandbox is an isolated Linux machine you start with one call. It goes to sleep, with its memory, when
-nothing happens in it, and wakes on the next command. It is deleted when its lifetime ends (one hour unless set).
+nothing happens in it, and wakes on the next command. It is kept until you delete it, unless you give it a lifetime.
 The default image has a shell, Python, Node, git and a browser.
 
 ## Pick the way in
@@ -27,7 +27,7 @@ If none of these is set up, tell the user: install the CLI (`curl -fsSL https://
 
 ## The usual flow
 
-1. **Create** a sandbox. Set a lifetime that fits the task, and labels so it can be found again. Ask for a port
+1. **Create** a sandbox, with labels so it can be found again. Ask for a port
    when the task serves an app.
 2. **Put the code in**: `upload` a folder (MCP) or `fibre cp ./app <id>:/work/app` (CLI). For one or two files,
    `write_file`.

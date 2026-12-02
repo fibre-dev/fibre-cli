@@ -10,8 +10,8 @@ import { killCommand, startCommand, streamOutput, writeStdin, closeStdin, type C
 import { VERSION } from "./version.js";
 
 const INSTRUCTIONS = `Fibre runs isolated Linux sandboxes in the cloud, for running code, tests, builds and servers away from this machine.
-The usual flow: create_sandbox (give it a lifetime), put code in with upload or write_file, run_command, get_command for output of long commands, get_url for a server's public address, delete_sandbox when finished.
-Sandboxes sleep when nobody uses them and wake on the next call, with their files and memory. They cost money while they run, so delete them when the work is done. Paths in a sandbox are absolute.`;
+The usual flow: create_sandbox, put code in with upload or write_file, run_command, get_command for output of long commands, get_url for a server's public address, delete_sandbox when finished.
+Sandboxes sleep when nobody uses them and wake on the next call, with their files and memory. They are kept until deleted and cost money while they run, so delete them when the work is done. Paths in a sandbox are absolute.`;
 
 /** How long `run_command` and `get_command` wait before handing back a command that is still running. */
 const DEFAULT_WAIT = 45;
@@ -126,7 +126,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
     {
       title: "Create a sandbox",
       description:
-        "Start a new isolated Linux sandbox and return its ID. Every option is optional; with none it starts Fibre's default image (Linux with a shell, Python, Node, git and a browser). It is deleted when its lifetime ends (1 hour unless set).",
+        "Start a new isolated Linux sandbox and return its ID. Every option is optional; with none it starts Fibre's default image (Linux with a shell, Python, Node, git and a browser). It is kept until delete_sandbox, unless it is given a lifetime.",
       inputSchema: z.object({
         image: z.string().optional().describe("A container image to start from, such as node:22 or python:3.12"),
         size: z.enum(["small", "default", "large", "xlarge"]).optional().describe("How much machine"),
@@ -136,7 +136,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
         labels: z.record(z.string(), z.string()).optional().describe("Labels to find it again, such as {\"task\": \"tests\"}"),
         env: z.record(z.string(), z.string()).optional().describe("Environment variables for every command"),
         secrets: z.array(z.string()).optional().describe("Stored secrets every command in it gets as environment variables, by name (the user sets them with `fibre secret set`); prefer secrets on run_command"),
-        lifetime_sec: z.number().int().positive().optional().describe("Seconds until it is deleted (3600 unless set, at most 86400)"),
+        lifetime_sec: z.number().int().positive().optional().describe("Seconds until it is deleted automatically; left out, it is kept until delete_sandbox"),
         idle_timeout_sec: z.number().int().min(0).optional().describe("Quiet seconds before it sleeps (300 unless set; 0 never sleeps)"),
         port: z.number().int().optional().describe("The port its public URL serves"),
         allow_hosts: z.array(z.string()).optional().describe("The only hosts it may reach, such as [\"pypi.org\", \"*.github.com\"]"),
