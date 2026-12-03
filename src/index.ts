@@ -37,7 +37,7 @@ Get started:
   fibre shell <id>                              open a shell in it
   fibre mcp add claude                          give a coding agent Fibre's tools
 
-Docs: https://fibre.dev/docs`,
+Docs: https://docs.fibre.dev`,
   );
 
 // the options of this invocation, wherever they were typed: `fibre --json list` and `fibre list --json` alike

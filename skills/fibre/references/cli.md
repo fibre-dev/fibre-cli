@@ -41,4 +41,4 @@ fibre delete "$SBX"
 | `fibre snapshot create <name> --from <id>` | save a sandbox's whole state with its memory; `fibre create --snapshot <name>` starts new sandboxes from it |
 | `fibre secret set NAME` (value from a pipe or a hidden prompt), `list`, `delete` | stored secrets; `fibre exec <id> --secret NAME -- …` gives one to that command only, `fibre create --secret NAME` to every command |
 
-Docs: https://fibre.dev/docs/sdks/cli
+Docs: https://docs.fibre.dev/sdks/cli

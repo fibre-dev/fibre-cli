@@ -57,4 +57,4 @@ copy = Sandbox.create(snapshot="my-stack")
 Errors are typed: `NotFoundError`, `AuthenticationError`, `RateLimitError` and others, all `FibreError` with `code`,
 `status` and `request_id`. A `run()` past its `timeout` raises `FibreTimeoutError`.
 
-Docs: https://fibre.dev/docs/sdks/python
+Docs: https://docs.fibre.dev/sdks/python

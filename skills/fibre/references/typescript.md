@@ -48,4 +48,4 @@ const copy = await Sandbox.create({ snapshot: "my-stack" });
 Errors are typed: `NotFoundError`, `AuthenticationError`, `RateLimitError` and others, all `FibreError` with
 `code`, `status` and `requestId`.
 
-Docs: https://fibre.dev/docs/sdks/typescript
+Docs: https://docs.fibre.dev/sdks/typescript

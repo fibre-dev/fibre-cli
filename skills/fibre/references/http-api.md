@@ -29,4 +29,4 @@ curl -sS -X POST "https://api.fibre.dev/v1/sandboxes/$SBX/commands" \
   -d '{"command": ["sh", "-c", "echo hello"]}'
 ```
 
-The full reference, with every field and error: https://fibre.dev/docs/api-reference/introduction
+The full reference, with every field and error: https://docs.fibre.dev/api-reference/introduction

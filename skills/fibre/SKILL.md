@@ -55,5 +55,5 @@ If none of these is set up, tell the user: install the CLI (`curl -fsSL https://
 
 ## More
 
-The docs: https://fibre.dev/docs. Every page is also available as Markdown by adding `.md` to its address, and
-https://fibre.dev/docs/llms.txt lists them all.
+The docs: https://docs.fibre.dev. Every page is also available as Markdown by adding `.md` to its address, and
+https://docs.fibre.dev/llms.txt lists them all.
