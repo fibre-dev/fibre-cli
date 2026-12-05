@@ -39,6 +39,12 @@
     "url": "git+https://github.com/fibre-dev/fibre-cli.git"
   },
   "homepage": "https://fibre.dev",
+  "bugs": {
+    "url": "https://github.com/fibre-dev/fibre-cli/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "keywords": [
     "fibre",
     "sandbox",
