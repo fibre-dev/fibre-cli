@@ -1,6 +1,7 @@
 # Release the CLI when its version is tagged (`v0.1.1`): @fibre-dev/cli on npm (trusted publishing: no stored token,
 # with provenance), then the standalone binaries and SHA256SUMS as the GitHub release the install scripts download
-# from. The tag must match package.json; a version already on npm, or a release that already exists, is skipped.
+# from. Dependencies come from package-lock.json (`npm ci`). The tag must match package.json; a version already on
+# npm, or a release that already exists, is skipped.
 name: release
 
 on:
@@ -26,7 +27,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Version matches the tag
         run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
-      - run: npm install
+      - run: npm ci
       - run: npm run build
       - name: Publish
         run: |
@@ -47,7 +48,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.1
-      - run: npm install
+      - run: npm ci
       - run: npm run binaries
       - name: GitHub release
         env:

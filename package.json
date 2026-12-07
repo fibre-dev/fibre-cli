@@ -1,6 +1,6 @@
 {
   "name": "@fibre-dev/cli",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The Fibre command line and MCP server: start sandboxes, run commands in them, open a shell, copy files, and give coding agents the same tools.",
   "type": "module",
   "bin": {
@@ -38,7 +38,7 @@
     "type": "git",
     "url": "git+https://github.com/fibre-dev/fibre-cli.git"
   },
-  "homepage": "https://fibre.dev",
+  "homepage": "https://docs.fibre.dev/sdks/cli",
   "bugs": {
     "url": "https://github.com/fibre-dev/fibre-cli/issues"
   },

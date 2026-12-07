@@ -4,6 +4,8 @@ The command line for [Fibre](https://fibre.dev): start isolated Linux sandboxes,
 output live in your terminal, open a shell, and copy files in and out. Sandboxes sleep with their memory when
 nobody uses them and wake on the next command, so you only pay while they work.
 
+The full guide is at [docs.fibre.dev/sdks/cli](https://docs.fibre.dev/sdks/cli).
+
 ## Install
 
 **macOS and Linux:**
@@ -32,7 +34,7 @@ npm install -g @fibre-dev/cli
 fibre login
 ```
 
-`fibre login` asks for an API key, which you create in the Fibre dashboard under **API keys**. The key is saved for
+`fibre login` asks for an API key, which you create in the [Fibre console](https://console.fibre.dev) under **API keys**. The key is saved for
 the next commands, readable only by you. In CI and scripts, set `FIBRE_API_KEY` instead, or pipe the key in:
 
 ```bash
@@ -115,7 +117,7 @@ The tools: `create_sandbox`, `list_sandboxes`, `get_sandbox`, `delete_sandbox`, 
 ## Build from source
 
 ```bash
-npm install
+npm ci
 npm run build          # dist/, for Node.js
 npm run binaries       # release/: a standalone program per system (needs Bun)
 FIBRE_API_KEY=… npm test
