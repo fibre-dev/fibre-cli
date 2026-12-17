@@ -168,7 +168,8 @@ await test("task 6: take a snapshot of it", async () => {
   assert.equal(t.isError, false, t.text);
   cleanup.snapshots.add(name);
   assert.equal(t.data.name, name);
-  assert.equal(typeof t.data.monthly_cost_usd, "number");
+  // stored in the background: its status now, its size and cost once ready
+  assert.equal(t.data.status, "uploading");
 });
 
 await test("a long command hands back its ID after wait_sec; get_command picks it up from the offsets", async () => {

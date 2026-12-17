@@ -403,7 +403,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
     {
       title: "Take a snapshot",
       description:
-        "Save a running sandbox's whole state, its files, memory and running programs, as a snapshot. create_sandbox with snapshot then starts new sandboxes from it, exactly where it was. The sandbox keeps running. A snapshot is kept, and counts toward the account's storage, until it is deleted.",
+        "Save a running sandbox's whole state, its files, memory and running programs, as a snapshot. create_sandbox with snapshot then starts new sandboxes from it, exactly where it was, at once: it is stored in the background (status uploading, then ready; its size and cost show once ready). The sandbox keeps running. A snapshot is kept, and counts toward the account's storage, until it is deleted.",
       inputSchema: z.object({
         sandbox_id: id,
         name: z.string().describe("The snapshot's name: lowercase letters, digits and -"),
@@ -411,7 +411,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
     },
     async (a, fibre) => {
       const s = await (await Sandbox.get(a.sandbox_id, fibre)).snapshot({ name: a.name });
-      return json({ name: s.name, size_bytes: s.sizeBytes, monthly_cost_usd: s.monthlyCostUsd });
+      return json({ name: s.name, status: s.status, size_bytes: s.sizeBytes, monthly_cost_usd: s.monthlyCostUsd });
     },
   );
 

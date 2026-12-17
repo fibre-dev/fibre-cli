@@ -21,7 +21,12 @@ export function register(program: Command, g: () => GlobalOptions): void {
       const s = await sbx.snapshot({ name });
       g().json
         ? printJson(s.data)
-        : process.stdout.write(`snapshot ${s.name} taken of ${o.from} (${mb(s.sizeBytes)}, ${perMonth(s.monthlyCostUsd)} in storage). Start from it: fibre create --snapshot ${s.name}\n`);
+        : process.stdout.write(
+            s.status === "ready"
+              ? `snapshot ${s.name} taken of ${o.from} (${mb(s.sizeBytes)}, ${perMonth(s.monthlyCostUsd)} in storage). Start from it: fibre create --snapshot ${s.name}\n`
+              : // answered once taken: stored in the background, usable already
+                `snapshot ${s.name} taken of ${o.from}; storing it now (its size shows in \`fibre snapshot list\` once stored). Start from it already: fibre create --snapshot ${s.name}\n`,
+          );
     });
 
   snapshot
@@ -32,7 +37,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
       const all = await Snapshot.list(client(g()));
       if (g().json) return printJson(all.map((s) => s.data));
       if (!all.length) return void process.stdout.write("No snapshots. Take one with `fibre snapshot create <name> --from <sandbox-id>`.\n");
-      printTable(["NAME", "FROM", "SIZE", "STORAGE", "CREATED"], all.map((s) => [s.name, s.from ?? "", mb(s.sizeBytes), perMonth(s.monthlyCostUsd), relative(s.createdAt)]));
+      printTable(["NAME", "FROM", "STATUS", "SIZE", "STORAGE", "CREATED"], all.map((s) => [s.name, s.from ?? "", s.status, mb(s.sizeBytes), perMonth(s.monthlyCostUsd), relative(s.createdAt)]));
     });
 
   snapshot

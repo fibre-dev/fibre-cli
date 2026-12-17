@@ -209,12 +209,23 @@ await test("snapshot create, create --snapshot, list, delete", () => {
   const t = fibre(["snapshot", "create", name, "--from", SBX, "--json"]);
   assert.equal(t.code, 0, t.stderr);
   cleanup.snapshots.add(name);
-  assert.ok(t.json.size_bytes > 0 && typeof t.json.monthly_cost_usd === "number");
+  // answered once taken, stored in the background: copies start from it at once
+  assert.equal(t.json.status, "uploading");
   const copy = fibre(["create", "--snapshot", name, "--label", `run=${RUN}`, "--json"]);
   assert.equal(copy.code, 0, copy.stderr);
   cleanup.sandboxes.add(copy.json.id);
   assert.equal(fibre(["exec", copy.json.id, "--", "cat", "/work/marker"]).stdout, "from-snapshot\n");
   assert.ok(fibre(["snapshot", "list", "--json"]).json.some((x) => x.name === name));
+  // then stored, with its size and price; the table shows its status
+  let listed;
+  for (let i = 0; i < 120; i++) {
+    listed = fibre(["snapshot", "list", "--json"]).json.find((x) => x.name === name);
+    if (listed.status !== "uploading") break;
+    spawnSync("sleep", ["1"]);
+  }
+  assert.equal(listed.status, "ready");
+  assert.ok(listed.size_bytes > 0 && typeof listed.monthly_cost_usd === "number");
+  assert.match(fibre(["snapshot", "list"]).stdout, new RegExp(`${name}\\s+\\S+\\s+ready`));
   assert.equal(fibre(["delete", copy.json.id]).code, 0);
   cleanup.sandboxes.delete(copy.json.id);
   assert.equal(fibre(["snapshot", "delete", name]).code, 0);
