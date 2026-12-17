@@ -9,7 +9,7 @@ export function withCreateOptions(cmd: Command): Command {
   return cmd
     .addOption(new Option("--size <size>", "how much machine: xsmall, small, medium, large or xlarge (small if left out)").choices(["xsmall", "small", "medium", "large", "xlarge"]))
     .option("--image <image>", "the image to start from (Fibre's default image if left out)")
-    .addOption(new Option("--runtime <runtime>", "standard, or vm for a full virtual machine (Fibre picks if left out)").choices(["standard", "vm"]))
+    .addOption(new Option("--runtime <runtime>", "standard, or vm for a full virtual machine, the fastest for package installs, builds and test suites (Fibre picks if left out)").choices(["standard", "vm"]))
     .option("--needs <list>", "what it must be able to do, comma-separated: docker, fuse, cgroups, loop, iptables, browser, desktop", list)
     .option("--snapshot <name>", "start from this snapshot, already running where it was")
     .option("--label <key=value>", "a label to find it again (repeat for more)", collect)

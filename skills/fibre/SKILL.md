@@ -28,7 +28,8 @@ If none of these is set up, tell the user: install the CLI (`curl -fsSL https://
 ## The usual flow
 
 1. **Create** a sandbox, with labels so it can be found again. Ask for a port
-   when the task serves an app.
+   when the task serves an app. For heavy package installs, builds and test suites, ask for the `vm` runtime
+   (`runtime: "vm"`, `--runtime vm`): they run about twice as fast there.
 2. **Put the code in**: `upload` a folder (MCP) or `fibre cp ./app <id>:/work/app` (CLI). For one or two files,
    `write_file`.
 3. **Run** commands. Install what is missing (`pip install`, `npm install`, `apt-get install -y`) in the sandbox,
