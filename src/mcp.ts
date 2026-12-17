@@ -6,7 +6,7 @@ import * as z from "zod";
 import { FibreError, Sandbox, type Fibre } from "@fibre-dev/sdk";
 import { CliError, client, type GlobalOptions } from "./context.js";
 import { copyIn, copyOut } from "./copy.js";
-import { killCommand, startCommand, streamOutput, writeStdin, closeStdin, type CommandStatus } from "./stream.js";
+import { killCommand, startAndStream, startCommand, streamOutput, writeStdin, closeStdin, type CommandBody, type CommandStatus } from "./stream.js";
 import { VERSION } from "./version.js";
 
 const INSTRUCTIONS = `Fibre runs isolated Linux sandboxes in the cloud, for running code, tests, builds and servers away from this machine.
@@ -74,6 +74,34 @@ async function collect(fibre: Fibre, sandbox: string, id: string, wait: number, 
     signal: AbortSignal.timeout(Math.max(1, wait) * 1000),
     from,
   });
+  return describe(id, end, out, err, started);
+}
+
+/** Start a command and collect its output for up to `wait` seconds from its start, in one request. */
+async function runAndCollect(fibre: Fibre, sandbox: string, body: CommandBody, wait: number): Promise<Result> {
+  const out: Buffer[] = [];
+  const err: Buffer[] = [];
+  const stop = new AbortController();
+  let started = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const end = await startAndStream(fibre, sandbox, body, {
+      out: (b) => out.push(b),
+      err: (b) => err.push(b),
+      signal: stop.signal,
+      // the wait counts from the start: a sandbox woken from sleep first does not eat into it
+      onStart: () => {
+        started = Date.now();
+        timer = setTimeout(() => stop.abort(), Math.max(1, wait) * 1000);
+      },
+    });
+    return describe(end.started.command_id, end, out, err, started);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function describe(id: string, end: { status: string; exit_code: number | null; offsets: { stdout: number; stderr: number } }, out: Buffer[], err: Buffer[], started: number): Result {
   const stdout = clip(Buffer.concat(out).toString("utf8"), MAX_OUT.stdout);
   const stderr = clip(Buffer.concat(err).toString("utf8"), MAX_OUT.stderr);
   const running = end.status === "running";
@@ -230,7 +258,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
       }),
     },
     async (a, fibre) => {
-      const started = await startCommand(fibre, a.sandbox_id, {
+      const body = {
         command: ["sh", "-c", a.command],
         cwd: a.cwd,
         env: a.env,
@@ -238,7 +266,10 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
         stdin: a.stdin !== undefined,
         keep: !!a.keep,
         timeout_sec: a.timeout_sec,
-      });
+      };
+      // waited for, with no input to pass: started and followed in one request
+      if (!a.background && a.stdin === undefined) return runAndCollect(fibre, a.sandbox_id, body, a.wait_sec ?? DEFAULT_WAIT);
+      const started = await startCommand(fibre, a.sandbox_id, body);
       if (a.stdin !== undefined) {
         await writeStdin(fibre, a.sandbox_id, started.command_id, new TextEncoder().encode(a.stdin));
         await closeStdin(fibre, a.sandbox_id, started.command_id);

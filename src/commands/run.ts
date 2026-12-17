@@ -2,7 +2,7 @@ import { Command } from "commander";
 import { Sandbox } from "@fibre-dev/sdk";
 import { CliError, EXIT, client, collect, pairs, seconds, type GlobalOptions } from "../context.js";
 import { bold, dim, printJson } from "../output.js";
-import { runAttached, startCommand, streamOutput } from "../stream.js";
+import { runAttached, startAndStream, startCommand } from "../stream.js";
 import { createOptionsFrom, withCreateOptions } from "./sandboxes.js";
 
 /** `fibre exec id -- ls -la` keeps the arguments; `fibre exec id "ls | wc -l"` runs one string in a shell. */
@@ -13,12 +13,11 @@ function commandLine(args: string[]): string[] {
 
 /** With `--json`, collect the output and print one JSON object at the end instead of streaming it. */
 async function runForJson(fibre: ReturnType<typeof client>, id: string, body: Parameters<typeof startCommand>[2]) {
-  const started = await startCommand(fibre, id, body);
   const out: Buffer[] = [];
   const err: Buffer[] = [];
-  const end = await streamOutput(fibre, id, started.command_id, { out: (b) => out.push(b), err: (b) => err.push(b) });
+  const end = await startAndStream(fibre, id, body, { out: (b) => out.push(b), err: (b) => err.push(b) });
   return {
-    command_id: started.command_id,
+    command_id: end.started.command_id,
     status: end.status,
     exit_code: end.exit_code,
     stdout: Buffer.concat(out).toString("utf8"),
