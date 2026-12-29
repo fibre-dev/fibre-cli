@@ -1,6 +1,7 @@
 import { Command } from "commander";
 import { Sandbox, Snapshot } from "@fibre-dev/sdk";
 import { client, type GlobalOptions } from "../context.js";
+import { sandboxId } from "../names.js";
 import { printJson, printTable, relative } from "../output.js";
 
 const mb = (n: number | null) => (n === null || n === undefined ? "" : `${Math.round(n / 1024 / 1024)} MB`);
@@ -15,9 +16,10 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .command("create")
     .description("Take a snapshot of a running sandbox (the sandbox keeps running)")
     .argument("<name>", "the snapshot's name: lowercase letters, digits and -")
-    .requiredOption("--from <id>", "the sandbox to snapshot")
+    .requiredOption("--from <sandbox>", "the sandbox to snapshot: its name or ID")
     .action(async (name: string, o) => {
-      const sbx = await Sandbox.get(o.from, client(g()));
+      const fibre = client(g());
+      const sbx = await Sandbox.get(await sandboxId(fibre, o.from), fibre);
       const s = await sbx.snapshot({ name });
       g().json
         ? printJson(s.data)

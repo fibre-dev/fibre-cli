@@ -203,6 +203,43 @@ await test("update: lifetime and labels", () => {
   assert.equal(r.json.labels.state, "updated");
 });
 
+const NAMED = `cli-${RUN}`;
+
+await test("names: create --name, then every command takes the name", () => {
+  const c = fibre(["create", "--name", NAMED, "--size", "xsmall", "--lifetime", "10m", "--label", "team=a", "--json"]);
+  assert.equal(c.code, 0, c.stdout + c.stderr);
+  cleanup.sandboxes.add(c.json.id);
+  assert.deepEqual(c.json.labels, { name: NAMED, team: "a" });
+  assert.equal(fibre(["get", NAMED, "--json"]).json.id, c.json.id);
+  assert.equal(fibre(["exec", NAMED, "--", "echo", "hi"]).stdout, "hi\n");
+  const row = fibre(["list"]).stdout.split("\n").find((l) => l.startsWith(NAMED));
+  assert.ok(row?.includes(c.json.id) && row.includes("team=a") && !row.includes("name="), row);
+  const dir = mkdtempSync(join(work, "named-"));
+  writeFileSync(join(dir, "a.txt"), "one");
+  assert.equal(fibre(["cp", dir, `${NAMED}:/work/in`]).code, 0);
+  const back = join(dir, "back.txt");
+  assert.equal(fibre(["cp", `${NAMED}:/work/in/a.txt`, back]).code, 0);
+  assert.equal(readFileSync(back, "utf8"), "one");
+});
+
+await test("names: taken, unknown and wrong names say what to do", () => {
+  const taken = fibre(["create", "--name", NAMED]);
+  assert.equal(taken.code, 2);
+  assert.match(taken.stderr, new RegExp(`fibre shell ${NAMED}`));
+  const none = fibre(["exec", "no-such-name-here", "--", "true"]);
+  assert.equal(none.code, 3);
+  assert.match(none.stderr, /No sandbox named "no-such-name-here"/);
+  for (const bad of ["My App", "sbx-app", "a", "-x"]) assert.equal(fibre(["create", `--name=${bad}`]).code, 2, bad);
+});
+
+await test("names: update keeps the name when labels change, and can rename", () => {
+  assert.deepEqual(fibre(["update", NAMED, "--label", "team=b", "--json"]).json.labels, { name: NAMED, team: "b" });
+  assert.deepEqual(fibre(["update", NAMED, "--name", `${NAMED}-2`, "--json"]).json.labels, { name: `${NAMED}-2`, team: "b" });
+  assert.equal(fibre(["get", NAMED]).code, 3);
+  assert.equal(fibre(["delete", `${NAMED}-2`]).code, 0);
+  assert.equal(fibre(["get", `${NAMED}-2`]).code, 3);
+});
+
 await test("snapshot create, create --snapshot, list, delete", () => {
   const name = `cli-${RUN}`;
   fibre(["exec", SBX, "--", "sh", "-c", "echo from-snapshot > /work/marker"]);

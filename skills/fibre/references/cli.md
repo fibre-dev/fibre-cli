@@ -31,11 +31,11 @@ fibre delete "$SBX"
 
 | Command | What it does |
 |---|---|
-| `fibre create` | `--size xsmall\|small\|medium\|large\|xlarge`, `--image`, `--runtime standard\|vm`, `--needs docker,…`, `--snapshot`, `--label k=v`, `--env K=V`, `--secret NAME`, `--lifetime 30m`, `--idle-timeout 2m`, `--port`, `--allow hosts`, `--no-network` |
-| `fibre list`, `get`, `update`, `delete` | find, inspect, change (`--lifetime`, `--idle-timeout`, `--label`) and delete sandboxes |
-| `fibre exec <id> -- <cmd>` | `-i` passes stdin, `--cwd`, `--env`, `--secret NAME`, `--timeout`, `--detach`, `--keep` |
+| `fibre create` | `--name my-app` (then use the name wherever an ID goes), `--size xsmall\|small\|medium\|large\|xlarge`, `--image`, `--runtime standard\|vm`, `--needs docker,…`, `--snapshot`, `--label k=v`, `--env K=V`, `--secret NAME`, `--lifetime 30m`, `--idle-timeout 2m`, `--port`, `--allow hosts`, `--no-network` |
+| `fibre list`, `get`, `update`, `delete` | find, inspect, change (`--name`, `--lifetime`, `--idle-timeout`, `--label`) and delete sandboxes |
+| `fibre exec <name or id> -- <cmd>` | `-i` passes stdin, `--cwd`, `--env`, `--secret NAME`, `--timeout`, `--detach`, `--keep` |
 | `fibre run -- <cmd>` | create options plus `--rm` |
-| `fibre cp <from> <to>` | files and folders; the sandbox side is written `<id>:/path` |
+| `fibre cp <from> <to>` | files and folders; the sandbox side is written `<name or id>:/path` |
 | `fibre commands`, `logs`, `kill` | background commands |
 | `fibre url`, `browser`, `desktop` | the public address, the browser's links, the desktop link |
 | `fibre snapshot create <name> --from <id>` | save a sandbox's whole state with its memory; `fibre create --snapshot <name>` starts new sandboxes from it |

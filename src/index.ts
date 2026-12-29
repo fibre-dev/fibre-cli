@@ -33,8 +33,8 @@ program
 Get started:
   fibre login                                   sign in with an API key
   fibre run --rm -- python3 -c "print(6 * 7)"   run one command in a fresh sandbox
-  fibre create --label user=42                  start a sandbox and keep it
-  fibre shell <id>                              open a shell in it
+  fibre create --name my-app                    start a sandbox and keep it
+  fibre shell my-app                            open a shell in it
   fibre mcp add claude                          give a coding agent Fibre's tools
 
 Docs: https://docs.fibre.dev`,

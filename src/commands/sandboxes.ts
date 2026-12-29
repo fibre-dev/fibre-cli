@@ -1,12 +1,14 @@
 import { Command, Option } from "commander";
-import { Sandbox, type SandboxCreateOptions } from "@fibre-dev/sdk";
+import { Sandbox, type Fibre, type SandboxCreateOptions } from "@fibre-dev/sdk";
 import { client, collect, list, pairs, seconds, type GlobalOptions } from "../context.js";
+import { NAME_LABEL, SANDBOX_ARG, freeName, sandboxId } from "../names.js";
 import { bold, dim, printFields, printJson, printTable, relative, status } from "../output.js";
 import { openShell } from "./shell.js";
 
 /** The options that describe a new sandbox, shared by `create` and `run`. */
 export function withCreateOptions(cmd: Command): Command {
   return cmd
+    .option("--name <name>", "a name to use instead of its ID, such as my-app")
     .addOption(new Option("--size <size>", "how much machine: xsmall, small, medium, large or xlarge (small if left out)").choices(["xsmall", "small", "medium", "large", "xlarge"]))
     .option("--image <image>", "the image to start from (Fibre's default image if left out)")
     .addOption(new Option("--runtime <runtime>", "standard, or vm for a full virtual machine, the fastest for package installs, builds and test suites (Fibre picks if left out)").choices(["standard", "vm"]))
@@ -42,11 +44,19 @@ export function createOptionsFrom(o: any): SandboxCreateOptions {
   } as SandboxCreateOptions;
 }
 
+/** Create a sandbox from the options, with its name kept as a label. */
+export async function createNamed(o: any, fibre: Fibre): Promise<Sandbox> {
+  const options = createOptionsFrom(o);
+  if (o.name !== undefined) options.labels = { ...options.labels, [NAME_LABEL]: await freeName(fibre, o.name) };
+  return Sandbox.create(options, fibre);
+}
+
 const sizeOf = (d: any) => `${d.cpu_cores} vCPU, ${Math.round(d.memory_mb / 1024)} GB`;
-const labelsOf = (l: Record<string, string> | undefined) => Object.entries(l ?? {}).map(([k, v]) => `${k}=${v}`).join(",");
+const labelsOf = (l: Record<string, string> | undefined) => Object.entries(l ?? {}).filter(([k]) => k !== NAME_LABEL).map(([k, v]) => `${k}=${v}`).join(",");
 
 export function printSandbox(d: any): void {
   printFields([
+    ["name", d.labels?.[NAME_LABEL] && bold(d.labels[NAME_LABEL])],
     ["id", bold(d.id)],
     ["status", status(d.status)],
     ["runtime", d.runtime + (d.runtime_reason && d.runtime_reason !== "default" ? dim(` (${d.runtime_reason})`) : "")],
@@ -64,7 +74,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
     program.command("create").description("Start a sandbox and print its ID").option("--shell", "open a shell in it once it is running"),
   ).action(async (o) => {
     const fibre = client(g());
-    const sbx = await Sandbox.create(createOptionsFrom(o), fibre);
+    const sbx = await createNamed(o, fibre);
     if (g().json) printJson(sbx.data);
     else if (o.shell) process.stderr.write(`${dim("sandbox")} ${bold(sbx.id)}\n`);
     else printSandbox(sbx.data);
@@ -87,34 +97,41 @@ export function register(program: Command, g: () => GlobalOptions): void {
       if (g().json) return printJson(rows);
       if (!rows.length) return void process.stdout.write("No sandboxes. Start one with `fibre create`.\n");
       printTable(
-        ["ID", "STATUS", "RUNTIME", "SIZE", "LABELS", "DELETED"],
-        rows.map((d) => [d.id, status(d.status), d.runtime, sizeOf(d), labelsOf(d.labels), d.expires_at ? relative(d.expires_at) : "-"]),
+        ["NAME", "ID", "STATUS", "RUNTIME", "SIZE", "LABELS", "DELETED"],
+        rows.map((d) => [d.labels?.[NAME_LABEL] ?? "-", d.id, status(d.status), d.runtime, sizeOf(d), labelsOf(d.labels), d.expires_at ? relative(d.expires_at) : "-"]),
       );
     });
 
   program
     .command("get")
     .description("Show one sandbox (reading it does not wake it)")
-    .argument("<id>", "the sandbox's ID")
+    .argument("<sandbox>", SANDBOX_ARG)
     .action(async (id) => {
-      const sbx = await Sandbox.get(id, client(g()));
+      const fibre = client(g());
+      const sbx = await Sandbox.get(await sandboxId(fibre, id), fibre);
       g().json ? printJson(sbx.data) : printSandbox(sbx.data);
     });
 
   program
     .command("update")
-    .description("Change a sandbox's lifetime, idle timeout or labels")
-    .argument("<id>", "the sandbox's ID")
+    .description("Change a sandbox's name, lifetime, idle timeout or labels")
+    .argument("<sandbox>", SANDBOX_ARG)
+    .option("--name <name>", "a new name")
     .option("--lifetime <duration>", "a new lifetime, counted from now, such as 2h or 30d")
     .option("--no-lifetime", "remove its lifetime: kept until you delete it")
     .option("--idle-timeout <duration>", "quiet time before it sleeps (0 never sleeps)")
-    .option("--label <key=value>", "replaces all its labels (repeat for more)", collect)
+    .option("--label <key=value>", "replaces all its labels except its name (repeat for more)", collect)
     .action(async (id, o) => {
-      const sbx = await Sandbox.get(id, client(g()));
+      const fibre = client(g());
+      const sbx = await Sandbox.get(await sandboxId(fibre, id), fibre);
+      // labels are replaced as a whole: a name it has stays, unless --name or --label name=… gives another
+      let labels = pairs(o.label, "--label");
+      const name = o.name !== undefined ? await freeName(fibre, o.name, sbx.id) : (labels?.[NAME_LABEL] ?? sbx.labels[NAME_LABEL]);
+      if (name && (labels || o.name !== undefined)) labels = { ...(labels ?? sbx.labels), [NAME_LABEL]: name };
       await sbx.update({
         lifetime: o.lifetime === false ? null : o.lifetime !== undefined ? seconds(o.lifetime) : undefined,
         idleTimeout: o.idleTimeout !== undefined ? seconds(o.idleTimeout) : undefined,
-        labels: pairs(o.label, "--label"),
+        labels,
       });
       g().json ? printJson(sbx.data) : printSandbox(sbx.data);
     });
@@ -123,13 +140,14 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .command("delete")
     .alias("rm")
     .description("Delete sandboxes, with their files and memory (this cannot be undone)")
-    .argument("<ids...>", "the sandboxes' IDs")
+    .argument("<sandboxes...>", "the sandboxes' names or IDs")
     .action(async (ids: string[]) => {
       const fibre = client(g());
       const done: string[] = [];
       for (const id of ids) {
-        await (await Sandbox.get(id, fibre)).delete();
-        done.push(id);
+        const sbx = await Sandbox.get(await sandboxId(fibre, id), fibre);
+        await sbx.delete();
+        done.push(sbx.id);
         if (!g().json) process.stdout.write(`deleted ${id}\n`);
       }
       if (g().json) printJson({ deleted: done });

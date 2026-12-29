@@ -48,18 +48,18 @@ echo "$FIBRE_API_KEY" | fibre login --stdin
 fibre run --rm -- python3 -c "print(6 * 7)"
 
 # start a sandbox and keep it
-fibre create --label project=demo --lifetime 2h
-fibre exec sbx-1a2b3c4d5e -- npm test
-fibre shell sbx-1a2b3c4d5e
+fibre create --name demo --lifetime 2h
+fibre exec demo -- npm test
+fibre shell demo
 
 # copy a folder in, and a result out
-fibre cp ./app sbx-1a2b3c4d5e:/work/app
-fibre cp sbx-1a2b3c4d5e:/work/app/report.json .
+fibre cp ./app demo:/work/app
+fibre cp demo:/work/app/report.json .
 
 # a server that keeps running, at the sandbox's public address
-fibre create --port 3000
-fibre exec sbx-1a2b3c4d5e --detach --keep -- node server.js
-fibre open sbx-1a2b3c4d5e
+fibre create --name web --port 3000
+fibre exec web --detach --keep -- node server.js
+fibre open web
 ```
 
 ## Commands
@@ -67,12 +67,12 @@ fibre open sbx-1a2b3c4d5e
 | Command | What it does |
 |---|---|
 | `fibre login`, `logout`, `whoami` | Sign in with an API key, sign out, show the account in use |
-| `fibre create` | Start a sandbox: `--size`, `--image`, `--runtime`, `--needs`, `--snapshot`, `--label`, `--env`, `--lifetime`, `--idle-timeout`, `--port`, `--allow`, `--no-network`; `--shell` opens a shell |
+| `fibre create` | Start a sandbox: `--name`, `--size`, `--image`, `--runtime`, `--needs`, `--snapshot`, `--label`, `--env`, `--lifetime`, `--idle-timeout`, `--port`, `--allow`, `--no-network`; `--shell` opens a shell |
 | `fibre list`, `get`, `update`, `delete` | Find, inspect, change and delete sandboxes |
 | `fibre run -- <cmd>` | Start a sandbox and run one command in it; `--rm` deletes it after |
-| `fibre exec <id> -- <cmd>` | Run a command in a sandbox; `-i` passes your input in; `--detach` runs it in the background; `--keep` keeps it running across sleep |
-| `fibre shell <id>` | An interactive shell |
-| `fibre cp <from> <to>` | Copy files and folders; write the sandbox side as `<id>:/path` |
+| `fibre exec <sandbox> -- <cmd>` | Run a command in a sandbox; `-i` passes your input in; `--detach` runs it in the background; `--keep` keeps it running across sleep |
+| `fibre shell <sandbox>` | An interactive shell |
+| `fibre cp <from> <to>` | Copy files and folders; write the sandbox side as `<sandbox>:/path` |
 | `fibre commands`, `logs`, `kill` | List background commands, read or follow their output, stop them |
 | `fibre url`, `open`, `browser`, `desktop` | The sandbox's public address, its browser's links, its desktop's link |
 | `fibre snapshot create`, `list`, `delete` | Save a sandbox's whole state with its memory, and start new sandboxes from it |
