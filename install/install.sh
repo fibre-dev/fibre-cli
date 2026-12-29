@@ -25,11 +25,19 @@ esac
 asset="fibre-$os-$arch"
 if [ -n "${FIBRE_DOWNLOAD_BASE:-}" ]; then base="$FIBRE_DOWNLOAD_BASE"
 elif [ -n "${FIBRE_VERSION:-}" ]; then base="https://github.com/$repo/releases/download/$FIBRE_VERSION"
-else base="https://github.com/$repo/releases/latest/download"; fi
+else
+  # the newest version, looked up once: right after a release, "latest" can name two versions for the two downloads
+  tag="$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")"
+  tag="${tag##*/}"
+  case "$tag" in
+    v[0-9]*) base="https://github.com/$repo/releases/download/$tag" ;;
+    *) base="https://github.com/$repo/releases/latest/download" ;;
+  esac
+fi
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-echo "Downloading $asset…"
+echo "Downloading ${asset}..."
 curl -fsSL "$base/$asset" -o "$tmp/fibre"
 curl -fsSL "$base/SHA256SUMS" -o "$tmp/SHA256SUMS"
 
