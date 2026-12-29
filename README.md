@@ -72,6 +72,9 @@ fibre open web
 | `fibre run -- <cmd>` | Start a sandbox and run one command in it; `--rm` deletes it after |
 | `fibre exec <sandbox> -- <cmd>` | Run a command in a sandbox; `-i` passes your input in; `--detach` runs it in the background; `--keep` keeps it running across sleep |
 | `fibre shell <sandbox>` | An interactive shell |
+| `fibre ssh <sandbox>` | SSH into it; `--config` names it `<sandbox>.fibre` for scp, rsync, git, VS Code and Cursor |
+| `fibre port-forward <sandbox> <ports...>` | Open its ports on your computer's `localhost` |
+| `fibre ssh-key add`, `list`, `remove` | Your SSH keys, for `ssh` without this CLI |
 | `fibre cp <from> <to>` | Copy files and folders; write the sandbox side as `<sandbox>:/path` |
 | `fibre commands`, `logs`, `kill` | List background commands, read or follow their output, stop them |
 | `fibre url`, `open`, `browser`, `desktop` | The sandbox's public address, its browser's links, its desktop's link |
