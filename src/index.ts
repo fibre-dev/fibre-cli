@@ -31,7 +31,7 @@ program
     "after",
     `
 Get started:
-  fibre login                                   sign in with an API key
+  fibre login                                   sign in through your browser
   fibre run --rm -- python3 -c "print(6 * 7)"   run one command in a fresh sandbox
   fibre create --name my-app                    start a sandbox and keep it
   fibre shell my-app                            open a shell in it

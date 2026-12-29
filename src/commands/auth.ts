@@ -1,15 +1,16 @@
 import { Command } from "commander";
 import { Fibre, FibreError } from "@fibre-dev/sdk";
+import { CONSOLE, browserLogin, hasBrowser } from "../browser-login.js";
 import { removeCredentials, writeCredentials } from "../config.js";
 import { CliError, DEFAULT_API_URL, EXIT, resolveKey, type GlobalOptions } from "../context.js";
 import { bold, dim, green, printFields, printJson } from "../output.js";
 import { openInBrowser } from "./links.js";
 
 /** Where keys are created. */
-export const KEYS_PAGE = "https://console.fibre.dev/api-keys";
+export const KEYS_PAGE = `${CONSOLE}/api-keys`;
 
-/** Read a line from the terminal without showing it. */
-export function readHidden(prompt: string): Promise<string> {
+/** Read a line from the terminal without showing it; `signal` gives the terminal back when it is no longer needed. */
+export function readHidden(prompt: string, signal?: AbortSignal): Promise<string> {
   const stdin = process.stdin;
   process.stderr.write(prompt);
   return new Promise((resolve, reject) => {
@@ -28,11 +29,39 @@ export function readHidden(prompt: string): Promise<string> {
       stdin.off("data", onData);
       stdin.setRawMode(false);
       stdin.pause();
+      signal?.removeEventListener("abort", stop);
       process.stderr.write("\n");
       err ? reject(err) : resolve(value.trim());
     };
+    const stop = () => done(new CliError("Cancelled.", EXIT.failed));
+    signal?.addEventListener("abort", stop);
     stdin.on("data", onData);
   });
+}
+
+/** Sign in with one click in the browser, or a key pasted here: whichever comes first. */
+async function interactiveKey(apiUrl: string): Promise<string> {
+  const paste = "Or paste an API key here: ";
+  if (!hasBrowser()) {
+    process.stderr.write(`There is no browser here. Create an API key on another computer:\n  ${KEYS_PAGE}\n\n`);
+    return readHidden("Paste the key here (it starts with fb_live_): ");
+  }
+  const stop = new AbortController();
+  const consoleUrl = (process.env.FIBRE_CONSOLE_URL || CONSOLE).replace(/\/+$/, "");
+  const inBrowser = new Promise<string>((resolve, reject) => {
+    browserLogin(apiUrl, consoleUrl, (url) => {
+      process.stderr.write(`Opening your browser to sign in. If it does not open, go to:\n  ${url}\n\n`);
+      openInBrowser(url);
+      // an empty line is not an answer: keep waiting for the browser
+      const ask = (): void => void readHidden(paste, stop.signal).then((v) => (v || stop.signal.aborted ? resolve(v) : ask()), reject);
+      ask();
+    }, stop.signal).then(resolve, reject);
+  });
+  try {
+    return await inBrowser;
+  } finally {
+    stop.abort();
+  }
 }
 
 export async function readAll(): Promise<string> {
@@ -55,7 +84,7 @@ async function check(apiKey: string, apiUrl: string): Promise<void> {
 export function register(program: Command, g: () => GlobalOptions): void {
   program
     .command("login")
-    .description("Sign in with an API key, saved for the next commands")
+    .description("Sign in through your browser; the key is saved for the next commands")
     .option("--stdin", "read the key from standard input (for scripts: echo $KEY | fibre login --stdin)")
     .action(async (o) => {
       const apiUrl = (g().apiUrl || process.env.FIBRE_API_URL || DEFAULT_API_URL).replace(/\/+$/, "");
@@ -63,15 +92,13 @@ export function register(program: Command, g: () => GlobalOptions): void {
       if (!apiKey && o.stdin) apiKey = await readAll();
       if (!apiKey) {
         if (!process.stdin.isTTY) throw new CliError("No key given: pass --api-key, or pipe it in with --stdin.", EXIT.usage);
-        process.stderr.write(`Create an API key in the Fibre dashboard, under ${bold("API keys")}:\n  ${KEYS_PAGE}\n\n`);
-        openInBrowser(KEYS_PAGE);
-        apiKey = await readHidden("Paste the key here (it starts with fb_live_): ");
+        apiKey = await interactiveKey(apiUrl);
       }
       if (!apiKey.startsWith("fb_")) throw new CliError("That does not look like a Fibre API key: keys start with fb_live_.", EXIT.usage, "invalid_api_key");
       await check(apiKey, apiUrl);
       const file = writeCredentials({ apiKey, ...(apiUrl !== DEFAULT_API_URL ? { apiUrl } : {}) });
       if (g().json) return printJson({ signed_in: true, key_prefix: apiKey.slice(0, 12), saved_to: file });
-      process.stdout.write(`${green("Signed in.")} ${dim(`The key is saved in ${file}, readable only by you.`)}\n`);
+      process.stdout.write(`${green("Signed in.")} ${dim(`The key is saved in ${file}, readable only by you.`)}\nNext: ${bold("fibre create --name my-app")}\n`);
     });
 
   program
