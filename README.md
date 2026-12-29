@@ -34,7 +34,7 @@ npm install -g @fibre-dev/cli
 fibre login
 ```
 
-`fibre login` asks for an API key, which you create in the [Fibre console](https://console.fibre.dev) under **API keys**. The key is saved for
+`fibre login` opens your browser: press **Allow** and you are signed in. On a server without a browser, it asks for an API key from the [Fibre console](https://console.fibre.dev) instead. The key is saved for
 the next commands, readable only by you. In CI and scripts, set `FIBRE_API_KEY` instead, or pipe the key in:
 
 ```bash
@@ -66,7 +66,7 @@ fibre open web
 
 | Command | What it does |
 |---|---|
-| `fibre login`, `logout`, `whoami` | Sign in with an API key, sign out, show the account in use |
+| `fibre login`, `logout`, `whoami` | Sign in through your browser, sign out, show the account in use |
 | `fibre create` | Start a sandbox: `--name`, `--size`, `--image`, `--runtime`, `--needs`, `--snapshot`, `--label`, `--env`, `--lifetime`, `--idle-timeout`, `--port`, `--allow`, `--no-network`; `--shell` opens a shell |
 | `fibre list`, `get`, `update`, `delete` | Find, inspect, change and delete sandboxes |
 | `fibre run -- <cmd>` | Start a sandbox and run one command in it; `--rm` deletes it after |
