@@ -15,6 +15,7 @@ import { register as usage } from "./commands/usage.js";
 import { register as mcp } from "./commands/mcp.js";
 import { register as skill } from "./commands/skill.js";
 import { register as secrets } from "./commands/secrets.js";
+import { register as ssh } from "./commands/ssh.js";
 
 const program = new Command();
 program
@@ -35,6 +36,7 @@ Get started:
   fibre run --rm -- python3 -c "print(6 * 7)"   run one command in a fresh sandbox
   fibre create --name my-app                    start a sandbox and keep it
   fibre shell my-app                            open a shell in it
+  fibre ssh my-app --config                     ssh, scp, VS Code: my-app.fibre
   fibre mcp add claude                          give a coding agent Fibre's tools
 
 Docs: https://docs.fibre.dev`,
@@ -44,7 +46,7 @@ Docs: https://docs.fibre.dev`,
 let current: GlobalOptions = {};
 const g = (): GlobalOptions => current;
 
-for (const register of [auth, sandboxes, run, shell, cp, commands, links, snapshots, secrets, keys, usage, mcp, skill]) register(program, g);
+for (const register of [auth, sandboxes, run, shell, ssh, cp, commands, links, snapshots, secrets, keys, usage, mcp, skill]) register(program, g);
 
 /** Every command also takes the global options after its own name. */
 function addGlobals(cmd: Command): void {
