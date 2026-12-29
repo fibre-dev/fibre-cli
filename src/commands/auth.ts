@@ -6,7 +6,7 @@ import { bold, dim, green, printFields, printJson } from "../output.js";
 import { openInBrowser } from "./links.js";
 
 /** Where keys are created. */
-export const KEYS_PAGE = "https://fibre.dev/dashboard/api-keys";
+export const KEYS_PAGE = "https://console.fibre.dev/api-keys";
 
 /** Read a line from the terminal without showing it. */
 export function readHidden(prompt: string): Promise<string> {
