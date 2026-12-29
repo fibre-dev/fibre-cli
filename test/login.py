@@ -1,7 +1,7 @@
 """`fibre login` in a real terminal against a test stack: the browser's part is played here (a session made from an
 email link in the stack's own database). Needs FIBRE_API_URL, FIBRE_CONSOLE_URL and FIBRE_TEST_COOKIE (a signed-in
-console session). python3 test/login.py"""
-import json, os, pty, re, select, shutil, signal, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+console session); FIBRE_BIN tests a standalone binary. python3 test/login.py"""
+import json, os, pty, re, shutil, signal, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 API, CONSOLE, COOKIE = (os.environ[k] for k in ("FIBRE_API_URL", "FIBRE_CONSOLE_URL", "FIBRE_TEST_COOKIE"))
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CONFIG = tempfile.mkdtemp(prefix="fibre-login-")
@@ -19,26 +19,31 @@ class Cli:
         if self.pid == 0:
             e = {k: v for k, v in os.environ.items() if not k.startswith(("SSH_", "FIBRE_API_KEY", "FIBRE_TOKEN"))}
             e.update(FIBRE_CONFIG_DIR=CONFIG, NO_COLOR="1", DISPLAY=":99", PATH=e["PATH"]); e.pop("CI", None); e.update(env)
-            os.execvpe("node", ["node", f"{ROOT}/dist/index.js", *args], e)
+            cmd = [os.environ["FIBRE_BIN"]] if os.environ.get("FIBRE_BIN") else ["node", f"{ROOT}/dist/index.js"]
+            os.execvpe(cmd[0], [*cmd, *args], e)
+        # a terminal reads all the time; one that does not would hold the CLI up on macOS
+        threading.Thread(target=self.read, daemon=True).start()
+    def read(self):
+        while True:
+            try: b = os.read(self.fd, 65536)
+            except OSError: return
+            if not b: return
+            self.out += b.decode(errors="replace")
     def until(self, pattern, secs=15):
         end = time.time() + secs
         while time.time() < end:
             m = re.search(pattern, self.out, re.S)
             if m: return m
-            if select.select([self.fd], [], [], 0.2)[0]:
-                try: self.out += os.read(self.fd, 65536).decode(errors="replace")
-                except OSError: break
-        m = re.search(pattern, self.out, re.S)
-        assert m, f"no {pattern!r} in:\n{self.out}"
-        return m
+            time.sleep(0.05)
+        raise AssertionError(f"no {pattern!r} in:\n{self.out}")
     def end(self, secs=10):
         t = time.time()
         while time.time() - t < secs:
-            try:
-                if select.select([self.fd], [], [], 0.1)[0]: self.out += os.read(self.fd, 65536).decode(errors="replace")
-            except OSError: pass
             p, st = os.waitpid(self.pid, os.WNOHANG)
-            if p: return os.waitstatus_to_exitcode(st), round(time.time() - t, 1)
+            if p:
+                time.sleep(0.2)
+                return os.waitstatus_to_exitcode(st), round(time.time() - t, 1)
+            time.sleep(0.05)
         os.kill(self.pid, signal.SIGKILL); os.waitpid(self.pid, 0); raise AssertionError(f"did not end:\n{self.out}")
 def request(cli):
     url = cli.until(r"go to:\s+(http\S+/cli\?\S+)").group(1); cli.until("paste an API key")
