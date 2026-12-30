@@ -1,6 +1,7 @@
 import { Command, Option } from "commander";
 import { Sandbox, type Fibre, type SandboxCreateOptions } from "@fibre-dev/sdk";
-import { client, collect, list, pairs, seconds, type GlobalOptions } from "../context.js";
+import { createInterface } from "node:readline";
+import { CliError, EXIT, client, collect, list, pairs, seconds, type GlobalOptions } from "../context.js";
 import { NAME_LABEL, SANDBOX_ARG, freeName, sandboxId } from "../names.js";
 import { bold, dim, printFields, printJson, printTable, relative, status } from "../output.js";
 import { openShell } from "./shell.js";
@@ -69,6 +70,29 @@ export function printSandbox(d: any): void {
   ]);
 }
 
+/** What a resize did, in words (the API's `resize.applied`). */
+function resizeNote(id: string, size: string, applied?: string): string {
+  switch (applied) {
+    case "live": return `${id} is ${size} now; its programs kept running`;
+    case "at_wake": return `${id} becomes ${size} when it next wakes`;
+    case "next_start": return `${id} becomes ${size} when it next starts (fibre update ${id} --size ${size} --restart restarts it now)`;
+    case "restarted": return `${id} restarted as ${size}, with its files`;
+    case "unchanged": return `${id} is already ${size}`;
+    default: return `${id}: ${size}`;
+  }
+}
+
+/** A yes or no from the terminal; anything but y or yes is no. */
+function askYesNo(question: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin, output: process.stderr });
+    rl.question(question, (a) => {
+      rl.close();
+      resolve(/^y(es)?$/i.test(a.trim()));
+    });
+  });
+}
+
 export function register(program: Command, g: () => GlobalOptions): void {
   withCreateOptions(
     program.command("create").description("Start a sandbox and print its ID").option("--shell", "open a shell in it once it is running"),
@@ -114,8 +138,10 @@ export function register(program: Command, g: () => GlobalOptions): void {
 
   program
     .command("update")
-    .description("Change a sandbox's name, lifetime, idle timeout or labels")
+    .description("Change a sandbox's size, name, lifetime, idle timeout or labels")
     .argument("<sandbox>", SANDBOX_ARG)
+    .addOption(new Option("--size <size>", "a new size: on standard at once, programs kept; asleep, when it wakes; a running vm when it restarts").choices(["xsmall", "small", "medium", "large", "xlarge"]))
+    .option("--restart", "with --size: a running vm restarts now to take it (its files are kept, running programs stop)")
     .option("--name <name>", "a new name")
     .option("--lifetime <duration>", "a new lifetime, counted from now, such as 2h or 30d")
     .option("--no-lifetime", "remove its lifetime: kept until you delete it")
@@ -124,6 +150,19 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .action(async (id, o) => {
       const fibre = client(g());
       const sbx = await Sandbox.get(await sandboxId(fibre, id), fibre);
+      if (o.restart && !o.size) throw new CliError("--restart goes with --size", EXIT.usage);
+      if (o.size) {
+        let r = await fibre.json<any>("PATCH", `/v1/sandboxes/${sbx.id}`, { body: { size: o.size, ...(o.restart ? { restart: true } : {}) } });
+        if (r.resize?.applied === "next_start" && !g().json && process.stdin.isTTY && process.stdout.isTTY) {
+          const yes = await askYesNo(`${id} is a running vm: its CPUs and memory change when it restarts. Restart it now? Its files are kept, running programs stop. [y/N] `);
+          if (yes) r = await fibre.json<any>("PATCH", `/v1/sandboxes/${sbx.id}`, { body: { size: o.size, restart: true } });
+        }
+        await sbx.refresh();
+        if (!g().json) process.stderr.write(dim(resizeNote(id, o.size, r.resize?.applied)) + "\n");
+      }
+      if (o.name === undefined && o.label === undefined && o.lifetime === undefined && o.idleTimeout === undefined) {
+        return g().json ? printJson(sbx.data) : printSandbox(sbx.data);
+      }
       // labels are replaced as a whole: a name it has stays, unless --name or --label name=… gives another
       let labels = pairs(o.label, "--label");
       const name = o.name !== undefined ? await freeName(fibre, o.name, sbx.id) : (labels?.[NAME_LABEL] ?? sbx.labels[NAME_LABEL]);
