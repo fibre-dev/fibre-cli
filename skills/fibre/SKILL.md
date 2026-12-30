@@ -56,6 +56,9 @@ If none of these is set up, tell the user: install the CLI (`curl -fsSL https://
   do not print it, change it or put it in a URL. An answer that starts with `fibre:` says what to change. To store
   one, ask the user to run `fibre secret set NAME` (`--host api.example.com` for a key Fibre does not know by name,
   `--direct` for a database password or an SSH key); `fibre secret show <sandbox>` lists what a sandbox has.
+- A request answered `403` with `"type":"fibre_secret_rule"` was refused by Fibre, not by the service: the secret is
+  limited in what it may be used for (read-only, or allow and deny rules). Do not retry or work around it; tell the
+  user what was refused and the command the answer names (`fibre secret update NAME --allow "…"`), which is theirs to run.
 - Don't print API keys or browser `cdp_url` links in answers; anyone who has them gets access.
 - A sandbox that went to sleep needs nothing: the next command wakes it.
 

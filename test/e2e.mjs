@@ -398,6 +398,56 @@ await test("protected secrets: the sandbox holds a stand-in, the service gets th
   assert.equal(fibre(["secret", "delete", name]).code, 0);
 });
 
+await test("what a secret may be used for: read-only, allow and deny rules; Fibre answers a request outside them; update without the value", () => {
+  const name = `CLI_E2E_R_${Date.now()}`;
+  const value = `rv${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  assert.equal(fibre(["secret", "set", name, "--direct", "--read-only"], { input: value }).code, 2);
+  const bad = fibre(["secret", "set", name, "--host", "httpbin.org", "--allow", "nonsense", "--json"], { input: value });
+  assert.equal(bad.code, 3);
+  assert.match(bad.json.error.message, /Not a rule/);
+  const set = fibre(["secret", "set", name, "--host", "httpbin.org", "--read-only"], { input: value });
+  assert.equal(set.code, 0, set.stderr);
+  assert.match(set.stdout, /Read-only: Fibre adds it to requests that read/);
+  assert.match(fibre(["secret", "list"]).stdout, new RegExp(`${name}\\s+protected\\s+httpbin\\.org\\s+read-only`));
+  const made = fibre(["create", "--secret", name, "--label", `run=${RUN}`, "--lifetime", "10m", "--json"]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.json.id;
+  cleanup.sandboxes.add(id);
+  const curl = (args) => fibre(["exec", id, "--", "sh", "-c", `curl -s -m 20 -w " %{http_code}" -H "Authorization: Bearer $${name}" ${args}`]).stdout.trim();
+  // a read goes out with the key; a write is answered by Fibre, with what to run
+  assert.match(curl("https://httpbin.org/bearer"), /"authenticated": true[\s\S]* 200$/);
+  const refused = curl("-X POST -d a=1 https://httpbin.org/anything/items");
+  assert.match(refused, / 403$/);
+  assert.match(refused, /"type":"fibre_secret_rule"/);
+  assert.ok(refused.includes(`fibre secret update ${name} --allow`), refused);
+  assert.ok(!refused.includes(value));
+  // a GraphQL query is a read; a mutation is not
+  const gql = (doc) => curl(`-X POST -H "Content-Type: application/json" -d '{"query":"${doc}"}' https://httpbin.org/anything/graphql`);
+  assert.match(gql("query { viewer { login } }"), / 200$/);
+  assert.match(gql("mutation { deleteAll }"), / 403$/);
+  // the rule the refusal named, added without the value: the same request goes out on the next try
+  const upd = fibre(["secret", "update", name, "--allow", "POST /anything/items", "--deny", "DELETE /**"]);
+  assert.equal(upd.code, 0, upd.stderr);
+  assert.match(upd.stdout, /POST \/anything\/items[\s\S]*Never to:\s+DELETE \/\*\*/);
+  assert.match(curl("-X POST -d a=1 https://httpbin.org/anything/items"), / 200$/);
+  assert.match(curl("-X POST -d a=1 https://httpbin.org/anything/other"), / 403$/);
+  const show = fibre(["secret", "show", id]);
+  assert.match(show.stdout, /USED FOR/);
+  assert.match(show.stdout, new RegExp(`${name}\\s+protected\\s+httpbin\\.org\\s+read-only \\+1, not DELETE /\\*\\*`));
+  const row = fibre(["secret", "list", "--json"]).json.find((x) => x.name === name);
+  assert.deepEqual([row.read_only, row.allow, row.deny, row.version], [true, ["POST /anything/items"], ["DELETE /**"], 1]);
+  // one rule off, then all of them
+  assert.equal(fibre(["secret", "update", name, "--remove", "POST /nothing"]).code, 2);
+  assert.deepEqual(fibre(["secret", "update", name, "--remove", "post /anything/items", "--json"]).json.allow, []);
+  assert.equal(fibre(["secret", "update", name]).code, 2);
+  const open = fibre(["secret", "update", name, "--any-request"]);
+  assert.match(open.stdout, /any request to httpbin\.org/);
+  assert.match(curl("-X DELETE https://httpbin.org/anything/other"), / 200$/);
+  assert.equal(fibre(["delete", id]).code, 0);
+  cleanup.sandboxes.delete(id);
+  assert.equal(fibre(["secret", "delete", name]).code, 0);
+});
+
 await test("delete", () => {
   assert.equal(fibre(["delete", SBX]).code, 0);
   cleanup.sandboxes.delete(SBX);
