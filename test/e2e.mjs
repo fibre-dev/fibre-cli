@@ -303,12 +303,18 @@ await test("run --rm: a fresh sandbox, the command's exit code, deleted after", 
   assert.equal(fibre(["get", r.json.sandbox]).code, 3);
 });
 
-await test("secrets: set from a pipe, listed by name, given to one command or to a sandbox, deleted", () => {
+await test("direct secrets: set from a pipe, listed by name, given to one command or to a sandbox, deleted", () => {
   const name = `CLI_E2E_${Date.now()}`;
   const value = `v-${Math.random().toString(36).slice(2)}`;
-  const set = fibre(["secret", "set", name, "--json"], { input: value + "\n" });
+  // a name Fibre does not know needs to be told how it is kept: an error that says how, then --direct
+  const untold = fibre(["secret", "set", name, "--json"], { input: value + "\n" });
+  assert.equal(untold.code, 2, untold.stdout);
+  assert.equal(untold.json.error.code, "secret_hosts_required");
+  assert.match(untold.json.error.message, /--host api\.example\.com[\s\S]*--direct/);
+  const set = fibre(["secret", "set", name, "--direct", "--json"], { input: value + "\n" });
   assert.equal(set.code, 0, set.stderr);
   assert.equal(set.json.name, name);
+  assert.equal(set.json.mode, "direct");
   assert.ok(!set.stdout.includes(value), "the value is not printed");
   const list = fibre(["secret", "list", "--json"]);
   assert.ok(list.json.some((x) => x.name === name));
@@ -329,6 +335,38 @@ await test("secrets: set from a pipe, listed by name, given to one command or to
   assert.equal(fibre(["secret", "set", name], { input: "" }).code, 2);
   assert.equal(fibre(["secret", "delete", name]).code, 0);
   assert.equal(fibre(["secret", "delete", name, "--json"]).json.error.code, "secret_not_found");
+});
+
+await test("protected secrets: the sandbox holds a stand-in, the service gets the value; block and unblock; where it may go", () => {
+  const name = `CLI_E2E_P_${Date.now()}`;
+  const value = `pv${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  assert.equal(fibre(["secret", "set", name, "--host", "*.vercel.app"], { input: value }).code, 3, "a wildcard over names anybody can register is refused");
+  assert.equal(fibre(["secret", "set", name, "--direct", "--host", "httpbin.org"], { input: value }).code, 2);
+  const set = fibre(["secret", "set", name, "--host", "httpbin.org"], { input: value });
+  assert.equal(set.code, 0, set.stderr);
+  assert.match(set.stdout, /protected\. Only httpbin\.org receives it/);
+  assert.ok(!set.stdout.includes(value));
+  const row = fibre(["secret", "list", "--json"]).json.find((x) => x.name === name);
+  assert.deepEqual([row.mode, row.hosts], ["protected", ["httpbin.org"]]);
+  assert.match(fibre(["secret", "list"]).stdout, new RegExp(`${name}\\s+protected\\s+httpbin\\.org`));
+  const made = fibre(["create", "--secret", name, "--label", `run=${RUN}`, "--lifetime", "10m", "--json"]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.json.id;
+  cleanup.sandboxes.add(id);
+  const held = fibre(["exec", id, "--", "printenv", name]).stdout.trim();
+  assert.match(held, /^fibre-standin-/, "a stand-in in the variable");
+  assert.ok(!held.includes(value));
+  const use = () => fibre(["exec", id, "--", "sh", "-c", `curl -s -m 20 -o /dev/null -w "%{http_code}" -u "user:$${name}" https://httpbin.org/basic-auth/user/${value}`]).stdout.trim();
+  assert.equal(use(), "200", "the service got the real value");
+  const blocked = fibre(["secret", "block", id, name]);
+  assert.equal(blocked.code, 0, blocked.stderr);
+  assert.match(blocked.stdout, /is blocked for/);
+  assert.notEqual(use(), "200");
+  assert.equal(fibre(["secret", "unblock", id, name]).code, 0);
+  assert.equal(use(), "200");
+  assert.equal(fibre(["delete", id]).code, 0);
+  cleanup.sandboxes.delete(id);
+  assert.equal(fibre(["secret", "delete", name]).code, 0);
 });
 
 await test("delete", () => {
