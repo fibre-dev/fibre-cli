@@ -116,6 +116,31 @@ Examples:
     });
 
   secret
+    .command("show")
+    .description("One sandbox's secrets: how each is kept, where it may go, and how this sandbox has used it")
+    .argument("<sandbox>", SANDBOX_ARG)
+    .addHelpText("after", "\nSENT counts the requests Fibre added the value to. REFUSED counts requests where the key was sent somewhere it is not\nadded (a URL, another header, another host): the sandbox's program got an answer saying what to change.\n")
+    .action(async (nameOrId: string) => {
+      const fibre = client(g());
+      const id = await sandboxId(fibre, nameOrId);
+      const { secrets } = await fibre.json<{ secrets: (SecretInfo & { blocked: boolean; requests: number; refused: number })[] }>("GET", `/v1/sandboxes/${id}/secrets`);
+      if (g().json) return printJson(secrets);
+      if (!secrets.length) return void process.stdout.write(`${nameOrId} has no secrets. Give it one when you create it (fibre create --secret NAME) or for one command (fibre exec ${nameOrId} --secret NAME -- …).\n`);
+      printTable(
+        ["NAME", "KEPT", "GOES TO", "STATE", "SENT", "REFUSED", "LAST USED"],
+        secrets.map((s) => [
+          s.name,
+          s.mode === "protected" ? "protected" : "direct",
+          s.mode === "protected" ? goesTo(s) : "in the sandbox",
+          s.blocked ? "blocked" : "in use",
+          s.mode === "protected" ? String(s.requests) : "-",
+          s.mode === "protected" ? String(s.refused) : "-",
+          s.last_used_at ? relative(s.last_used_at) : "-",
+        ]),
+      );
+    });
+
+  secret
     .command("block")
     .description("Take a protected secret away from one sandbox, at once: its requests no longer get the value")
     .argument("<sandbox>", SANDBOX_ARG)
