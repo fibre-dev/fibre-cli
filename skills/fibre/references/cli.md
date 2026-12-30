@@ -31,13 +31,14 @@ fibre delete "$SBX"
 
 | Command | What it does |
 |---|---|
-| `fibre create` | `--name my-app` (then use the name wherever an ID goes), `--size xsmall\|small\|medium\|large\|xlarge`, `--image`, `--runtime standard\|vm`, `--needs docker,…`, `--snapshot`, `--label k=v`, `--env K=V`, `--secret NAME`, `--lifetime 30m`, `--idle-timeout 2m`, `--port`, `--allow hosts`, `--no-network` |
+| `fibre create` | `--name my-app` (then use the name wherever an ID goes), `--size xsmall\|small\|medium\|large\|xlarge`, `--image`, `--runtime standard\|vm`, `--needs docker,…`, `--snapshot`, `--label k=v`, `--env K=V`, `--secret NAME`, `--lifetime 30m`, `--idle-timeout 2m`, `--port`, `--private`, `--allow hosts`, `--no-network` |
 | `fibre list`, `get`, `update`, `delete` | find, inspect, change (`--name`, `--lifetime`, `--idle-timeout`, `--label`) and delete sandboxes |
 | `fibre exec <name or id> -- <cmd>` | `-i` passes stdin, `--cwd`, `--env`, `--secret NAME`, `--timeout`, `--detach`, `--keep` |
 | `fibre run -- <cmd>` | create options plus `--rm` |
 | `fibre cp <from> <to>` | files and folders; the sandbox side is written `<name or id>:/path` |
 | `fibre commands`, `logs`, `kill` | background commands |
 | `fibre url`, `browser`, `desktop` | the public address, the browser's links, the desktop link |
+| `fibre update <sandbox> --private` (or `fibre create --private`), `fibre share <sandbox> [port]` (`--expires 1h`, `--note`, `--json`), `--list`, `--revoke <id>`, `fibre update <sandbox> --public` | a private sandbox's addresses answer 401 unless the request carries a share link: the printed address (`?fibre_link=…`, for a browser or a webhook) or the header `x-fibre-link: <token>` (`token` in `--json`); the app never sees the link; a request without one does not wake the sandbox |
 | `fibre snapshot create <name> --from <id>` | save a sandbox's whole state with its memory; `fibre create --snapshot <name>` starts new sandboxes from it |
 | `fibre checkpoint <sandbox> [name]`, `fibre checkpoints <sandbox>` (`--delete NAME`), `fibre rewind <sandbox> [name] -y` | a save point of the whole sandbox (files, memory, kept programs), the list, and going back to one in place; the present is saved first, so a rewind can be undone; `fibre prompt` takes one before each turn (`--no-checkpoint`) |
 | `fibre prompt <sandbox> --tries N "task"` (2 to 5), `fibre tries <sandbox>` (`--delete`), `fibre keep <sandbox> <n>` | the task given to N copies of the sandbox at once (each a sandbox named `<name>-try-<n>` with its own address); a table of result, time, cost and what changed; `keep` makes the sandbox what try n made, in place, saves where it was, and deletes the tries |

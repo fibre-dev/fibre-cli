@@ -84,6 +84,8 @@ export async function runTries(
           ...(d.network ? { network: d.network } : {}),
           ...(Array.isArray(d.secret_bindings) && d.secret_bindings.length ? { secrets: d.secret_bindings } : Array.isArray(d.secrets) && d.secrets.length ? { secrets: d.secrets } : {}),
           ...(Array.isArray(d.public_ports) && d.public_ports.length ? { public_ports: d.public_ports } : {}),
+          // a copy of a private sandbox is private too
+          ...(d.private ? { private: true } : {}),
         },
         headers: { "idempotency-key": `tries-${snap.name}-${i + 1}` },
       });

@@ -1,6 +1,7 @@
 import { Command, Option } from "commander";
 import { Sandbox, type Fibre, type SandboxCreateOptions } from "@fibre-dev/sdk";
 import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
 import { CliError, EXIT, client, collect, list, pairs, seconds, type GlobalOptions } from "../context.js";
 import { NAME_LABEL, SANDBOX_ARG, freeName, sandboxId } from "../names.js";
 import { bold, dim, printFields, printJson, printTable, relative, status } from "../output.js";
@@ -23,6 +24,7 @@ export function withCreateOptions(cmd: Command): Command {
     .option("--lifetime <duration>", "delete it automatically after this long, such as 2h or 30d (left out, it is kept until you delete it)")
     .option("--idle-timeout <duration>", "quiet time before it sleeps, such as 2m (5m if left out; 0 never sleeps)")
     .option("--port <port>", "the port its public URL serves", (v) => Number(v))
+    .option("--private", "its addresses open only with a link you hand out (fibre share), not for everybody who has them")
     .option("--allow <hosts>", "the only hosts it may reach, comma-separated (such as pypi.org,*.github.com)", list)
     .option("--no-network", "no network access at all")
     .option("--process-ready", "count it as ready as soon as it runs (for your own image that serves nothing)");
@@ -68,7 +70,19 @@ export function createOptionsFrom(o: any): SandboxCreateOptions {
 export async function createNamed(o: any, fibre: Fibre): Promise<Sandbox> {
   const options = createOptionsFrom(o);
   if (o.name !== undefined) options.labels = { ...options.labels, [NAME_LABEL]: await freeName(fibre, o.name) };
-  return Sandbox.create(options, fibre);
+  if (!o.private) return Sandbox.create(options, fibre);
+  // private from its first second: the flag goes in the create itself
+  const data = await fibre.json<any>("POST", "/v1/sandboxes", {
+    body: {
+      image: options.image, size: options.size, runtime: options.runtime, needs: options.needs, env_vars: options.env, secrets: options.secrets,
+      labels: options.labels, idle_timeout_sec: options.idleTimeout, lifetime_sec: options.lifetime, exposed_port: options.exposedPort,
+      snapshot: options.snapshot, network: options.network, ready: options.ready, private: true,
+    },
+    headers: { "idempotency-key": randomUUID() },
+    retry: "transient",
+    timeout: 300,
+  });
+  return new Sandbox(fibre, data);
 }
 
 const sizeOf = (d: any) => `${d.cpu_cores} vCPU, ${Math.round(d.memory_mb / 1024)} GB`;
@@ -82,7 +96,7 @@ export function printSandbox(d: any): void {
     ["runtime", d.runtime + (d.runtime_reason && d.runtime_reason !== "default" ? dim(` (${d.runtime_reason})`) : "")],
     ["size", `${sizeOf(d)}, ${d.disk_gb} GB disk`],
     ["image", d.image],
-    ["url", d.url],
+    ["url", d.private ? `${d.url}  ${dim("private: opens with a link (fibre share)")}` : d.url],
     ["labels", labelsOf(d.labels)],
     ["sleeps after", d.idle_timeout_sec === 0 ? "never" : `${d.idle_timeout_sec}s idle`],
     ["deleted", d.expires_at ? `${relative(d.expires_at)} (${d.expires_at})` : dim("when you delete it (no lifetime)")],
@@ -157,7 +171,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
 
   program
     .command("update")
-    .description("Change a sandbox's size, name, lifetime, idle timeout or labels")
+    .description("Change a sandbox's size, name, lifetime, idle timeout or labels, or make its addresses private or public")
     .argument("<sandbox>", SANDBOX_ARG)
     .addOption(new Option("--size <size>", "a new size: on standard at once, programs kept; asleep, when it wakes; a running vm when it restarts").choices(["xsmall", "small", "medium", "large", "xlarge"]))
     .option("--restart", "with --size: a running vm restarts now to take it (its files are kept, running programs stop)")
@@ -166,10 +180,20 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .option("--no-lifetime", "remove its lifetime: kept until you delete it")
     .option("--idle-timeout <duration>", "quiet time before it sleeps (0 never sleeps)")
     .option("--label <key=value>", "replaces all its labels except its name (repeat for more)", collect)
+    .option("--private", "its addresses open only with a link you hand out (fibre share)")
+    .option("--public", "its addresses answer anybody who has them again")
     .action(async (id, o) => {
       const fibre = client(g());
       const sbx = await Sandbox.get(await sandboxId(fibre, id), fibre);
       if (o.restart && !o.size) throw new CliError("--restart goes with --size", EXIT.usage);
+      if (o.private && o.public) throw new CliError("--private or --public, not both", EXIT.usage);
+      if (o.private || o.public) {
+        await fibre.json<any>("PATCH", `/v1/sandboxes/${sbx.id}`, { body: { private: !!o.private } });
+        await sbx.refresh();
+        if (!g().json) {
+          process.stderr.write(dim(o.private ? `${id} is private now: its addresses open only with a link. Make one with: fibre share ${id}` : `${id} is public now: its addresses answer anybody who has them`) + "\n");
+        }
+      }
       if (o.size) {
         let r = await fibre.json<any>("PATCH", `/v1/sandboxes/${sbx.id}`, { body: { size: o.size, ...(o.restart ? { restart: true } : {}) } });
         if (r.resize?.applied === "next_start" && !g().json && process.stdin.isTTY && process.stdout.isTTY) {

@@ -60,6 +60,10 @@ fibre cp demo:/work/app/report.json .
 fibre create --name web --port 3000
 fibre exec web --detach --keep -- node server.js
 fibre open web
+
+# a preview only the people you send a link to can open
+fibre update web --private
+fibre share web --note "for Sam"
 ```
 
 ## Commands
@@ -67,7 +71,7 @@ fibre open web
 | Command | What it does |
 |---|---|
 | `fibre login`, `logout`, `whoami` | Sign in through your browser, sign out, show the account in use |
-| `fibre create` | Start a sandbox: `--name`, `--size`, `--image`, `--runtime`, `--needs`, `--snapshot`, `--label`, `--env`, `--lifetime`, `--idle-timeout`, `--port`, `--allow`, `--no-network`; `--shell` opens a shell |
+| `fibre create` | Start a sandbox: `--name`, `--size`, `--image`, `--runtime`, `--needs`, `--snapshot`, `--label`, `--env`, `--lifetime`, `--idle-timeout`, `--port`, `--private`, `--allow`, `--no-network`; `--shell` opens a shell |
 | `fibre list`, `get`, `update`, `delete` | Find, inspect, change and delete sandboxes |
 | `fibre run -- <cmd>` | Start a sandbox and run one command in it; `--rm` deletes it after |
 | `fibre exec <sandbox> -- <cmd>` | Run a command in a sandbox; `-i` passes your input in; `--detach` runs it in the background; `--keep` keeps it running across sleep |
@@ -79,6 +83,7 @@ fibre open web
 | `fibre commands`, `logs`, `kill` | List background commands, read or follow their output, stop them |
 | `fibre url`, `open`, `browser`, `desktop` | The sandbox's public address, its browser's links, its desktop's link |
 | `fibre url <sandbox> <port>` | Publish another port at its own address (`--close` takes it down) |
+| `fibre update <sandbox> --private`, `fibre share <sandbox> [port]` | Keep a sandbox's addresses to the people you choose: private, they open only with a link you hand out. `fibre share` prints one to send (24 hours, or `--expires 7d`); it works in a browser and with `curl`, and a visit without it does not wake the sandbox. `--list` shows the live links, `--revoke <id>` stops one, `--public` opens the addresses again |
 | `fibre checkpoint`, `checkpoints`, `rewind` | Save a sandbox as it is (files, memory, running programs) and go back to it in place. `fibre prompt` takes a checkpoint before every turn, so `fibre rewind my-app` undoes whatever an agent did, shell commands included |
 | `fibre prompt <sandbox> --tries 3 "…"`, `fibre tries`, `fibre keep <sandbox> <n>` | One task given to several copies of the sandbox at once, each starting where it is now and each with its own address; keep one and your sandbox becomes what it made, in place |
 | `fibre snapshot create`, `list`, `delete` | Save a sandbox's whole state with its memory, and start new sandboxes from it |

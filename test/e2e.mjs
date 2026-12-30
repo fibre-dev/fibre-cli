@@ -579,6 +579,86 @@ await test("parallel tries: one task in three copies at once, each with its own 
   cleanup.sandboxes.delete(id);
 });
 
+await test("private addresses: created private, only a share link opens it (address, header, a browser's cookie); list, revoke; a copy stays private; public again", async () => {
+  const name = `priv-${RUN}`;
+  const made = fibre(["create", "--name", name, "--private", "--label", `run=${RUN}`, "--lifetime", "20m", "--json"]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.json.id;
+  cleanup.sandboxes.add(id);
+  assert.equal(made.json.private, true);
+  assert.equal(fibre(["exec", id, "--detach", "--keep", "--", "python3", "-m", "http.server", "8000"]).code, 0);
+  const visit = (url, headers = {}) => fetch(url, { headers, redirect: "manual" });
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const u = fibre(["url", id]);
+  const url = u.stdout.trim();
+  assert.match(u.stderr, new RegExp(`${id} is private: this address opens with a link. Make one with: fibre share ${id}`));
+  assert.match(fibre(["get", id]).stdout, /private: opens with a link \(fibre share\)/);
+  await wait(2000);
+  assert.equal((await visit(url)).status, 401);
+
+  // a link: printed alone on stdout, ready to send
+  const s = fibre(["share", id, "--note", "for a test", "--expires", "1h"]);
+  assert.equal(s.code, 0, s.stderr);
+  const link = s.stdout.trim();
+  assert.match(link, /^https:\/\/[^/]+\/\?fibre_link=fl_[A-Za-z0-9_-]{32}$/);
+  assert.ok(link.startsWith(`${url}/?`), link);
+  assert.match(s.stderr, new RegExp(`Stop it with: fibre share ${id} --revoke [0-9a-f-]{36}`));
+  const token = new URL(link).searchParams.get("fibre_link");
+  assert.equal((await visit(link)).status, 200);
+  assert.equal((await visit(url, { "x-fibre-link": token })).status, 200);
+  const page = await visit(link, { accept: "text/html" });
+  assert.deepEqual([page.status, page.headers.get("location")], [302, "/"]);
+  assert.match(page.headers.get("set-cookie"), /^__fibre_link=fl_.*HttpOnly; Secure/);
+
+  // one port only: on a private sandbox the port gets its address as part of the share
+  const p = fibre(["share", id, "3000", "--json"]);
+  assert.equal(p.code, 0, p.stderr);
+  assert.equal(p.json.port, 3000);
+  assert.notEqual(new URL(p.json.url).host, new URL(url).host);
+  assert.equal((await visit(url, { "x-fibre-link": p.json.token })).status, 401);
+
+  const l = fibre(["share", id, "--list"]);
+  assert.match(l.stdout, /ID\s+OPENS\s+WORKS UNTIL\s+LAST USED\s+NOTE/);
+  assert.match(l.stdout, /every address\s+.*for a test/);
+  assert.match(l.stdout, /port 3000/);
+  assert.ok(!l.stdout.includes(token));
+  const listed = fibre(["share", id, "--list", "--json"]).json;
+  assert.deepEqual([listed.private, listed.links.length], [true, 2]);
+  assert.equal(fibre(["share", id, "--list", "--note", "x"]).code, 2);
+
+  // a copy of a private sandbox is private
+  const forked = fibre(["fork", id, "--json"], { timeout: 300 });
+  assert.equal(forked.code, 0, forked.stderr);
+  cleanup.sandboxes.add(forked.json.copies[0].id);
+  cleanup.snapshots.add(forked.json.snapshot);
+  assert.equal(fibre(["get", forked.json.copies[0].id, "--json"]).json.private, true);
+  assert.equal(fibre(["delete", forked.json.copies[0].id]).code, 0);
+  cleanup.sandboxes.delete(forked.json.copies[0].id);
+
+  // revoked, the link opens nothing
+  const mine = listed.links.find((x) => x.note === "for a test");
+  const gone = fibre(["share", id, "--revoke", mine.id]);
+  assert.match(gone.stdout, /is revoked: it opens nothing from now on/);
+  assert.notEqual(fibre(["share", id, "--revoke", mine.id]).code, 0);
+  await wait(6000);
+  assert.equal((await visit(url, { "x-fibre-link": token })).status, 401);
+
+  // public again: anybody; a link then says it adds nothing; a port's address is not opened to everybody by a share
+  assert.equal(fibre(["update", id, "--private", "--public"]).code, 2);
+  const pub = fibre(["update", id, "--public"]);
+  assert.match(pub.stderr, new RegExp(`${id} is public now`));
+  await wait(3000);
+  assert.equal((await visit(url)).status, 200);
+  assert.match(fibre(["share", id]).stderr, /is public: anybody with its address reaches it, link or not/);
+  const refused = fibre(["share", id, "4000"]);
+  assert.equal(refused.code, 2);
+  assert.match(refused.stderr, /has no address yet/);
+  const back = fibre(["update", id, "--private", "--json"]);
+  assert.equal(back.json.private, true);
+  assert.equal(fibre(["delete", id]).code, 0);
+  cleanup.sandboxes.delete(id);
+});
+
 await test("delete", () => {
   assert.equal(fibre(["delete", SBX]).code, 0);
   cleanup.sandboxes.delete(SBX);

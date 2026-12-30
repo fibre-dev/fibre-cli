@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { Sandbox, type Fibre } from "@fibre-dev/sdk";
 import { CliError, EXIT, client, seconds, type GlobalOptions } from "../context.js";
 import { SANDBOX_ARG, sandboxId } from "../names.js";
-import { dim, printFields, printJson, yellow } from "../output.js";
+import { dim, printFields, printJson, printTable, relative, yellow } from "../output.js";
 
 /** Open an address in the system's browser; quietly does nothing where there is none. */
 export function openInBrowser(url: string): void {
@@ -21,18 +21,41 @@ export function openInBrowser(url: string): void {
 interface PortView {
   public_ports: number[];
   port_urls: Record<string, string>;
+  /** true: its addresses open only with a share link */
+  private?: boolean;
 }
 
-/** Add `port` to the sandbox's published ports (or take it off); the port's public address. */
-async function publishPort(fibre: Fibre, sid: string, port: number, open: boolean): Promise<string> {
+/** Add `port` to the sandbox's published ports (or take it off); the port's public address, and whether the sandbox is private. */
+async function publishPort(fibre: Fibre, sid: string, port: number, open: boolean): Promise<{ url: string; private: boolean }> {
   const now = await fibre.json<PortView>("GET", `/v1/sandboxes/${sid}`);
   const listed = (now.public_ports ?? []).includes(port);
-  if (open && listed) return now.port_urls[String(port)];
-  if (!open && !listed) return "";
+  if (open && listed) return { url: now.port_urls[String(port)], private: !!now.private };
+  if (!open && !listed) return { url: "", private: !!now.private };
   const ports = open ? [...(now.public_ports ?? []), port] : now.public_ports.filter((p) => p !== port);
   const after = await fibre.json<PortView>("PATCH", `/v1/sandboxes/${sid}`, { body: { public_ports: ports } });
-  return after.port_urls[String(port)] ?? "";
+  return { url: after.port_urls[String(port)] ?? "", private: !!after.private };
 }
+
+interface Link {
+  id: string;
+  port: number | null;
+  note: string | null;
+  expires_at: string;
+  last_used_at: string | null;
+  created_at: string;
+}
+interface NewLink extends Link {
+  token: string;
+  url: string;
+  private: boolean;
+}
+
+const portOf = (port: string): number => {
+  const n = Number(port);
+  if (!/^\d{1,5}$/.test(port) || n < 1 || n > 65535) throw new CliError(`"${port}" is not a port: write a number such as 3000`, EXIT.usage);
+  return n;
+};
+const privateNote = (name: string) => dim(`${name} is private: this address opens with a link. Make one with: fibre share ${name}`) + "\n";
 
 export function register(program: Command, g: () => GlobalOptions): void {
   program
@@ -55,32 +78,106 @@ Examples:
       if (port === undefined) {
         if (o.close) throw new CliError("--close needs a port: fibre url <sandbox> <port> --close", EXIT.usage);
         const sbx = await Sandbox.get(sid, fibre);
-        return g().json ? printJson({ id: sbx.id, url: sbx.url, hostname: sbx.hostname }) : void process.stdout.write(sbx.url + "\n");
+        const isPrivate = !!(sbx.data as any).private;
+        if (g().json) return printJson({ id: sbx.id, url: sbx.url, hostname: sbx.hostname, private: isPrivate });
+        process.stdout.write(sbx.url + "\n");
+        if (isPrivate) process.stderr.write(privateNote(id));
+        return;
       }
-      const n = Number(port);
-      if (!/^\d{1,5}$/.test(port) || n < 1 || n > 65535) throw new CliError(`"${port}" is not a port: write a number such as 3000`, EXIT.usage);
-      const url = await publishPort(fibre, sid, n, !o.close);
-      if (g().json) return printJson({ id: sid, port: n, url: o.close ? null : url, published: !o.close });
+      const n = portOf(port);
+      const { url, private: isPrivate } = await publishPort(fibre, sid, n, !o.close);
+      if (g().json) return printJson({ id: sid, port: n, url: o.close ? null : url, published: !o.close, private: isPrivate });
       process.stdout.write(o.close ? `port ${n} of ${id} has no public address now\n` : `${url}\n`);
+      if (isPrivate && !o.close) process.stderr.write(privateNote(id));
     });
 
   program
     .command("open")
-    .description("Open a sandbox's public address in your browser (a visit wakes it); with a port, that port's (published if needed)")
+    .description("Open a sandbox's public address in your browser (a visit wakes it); with a port, that port's (published if needed). A private sandbox opens with a one-hour link made for you")
     .argument("<sandbox>", SANDBOX_ARG)
     .argument("[port]", "a port inside the sandbox, such as 3000")
     .action(async (id: string, port: string | undefined) => {
       const fibre = client(g());
       const sid = await sandboxId(fibre, id);
       let url: string;
-      if (port === undefined) url = (await Sandbox.get(sid, fibre)).url;
-      else {
-        const n = Number(port);
-        if (!/^\d{1,5}$/.test(port) || n < 1 || n > 65535) throw new CliError(`"${port}" is not a port: write a number such as 3000`, EXIT.usage);
-        url = await publishPort(fibre, sid, n, true);
+      let isPrivate: boolean;
+      const n = port === undefined ? undefined : portOf(port);
+      if (n === undefined) {
+        const sbx = await Sandbox.get(sid, fibre);
+        url = sbx.url;
+        isPrivate = !!(sbx.data as any).private;
+      } else ({ url, private: isPrivate } = await publishPort(fibre, sid, n, true));
+      if (isPrivate) {
+        // your own way in: a link that works for an hour
+        url = (await fibre.json<NewLink>("POST", `/v1/sandboxes/${sid}/links`, { body: { port: n, expires_in_sec: 3600, note: "fibre open" } })).url;
+        if (!g().json) process.stderr.write(dim(`${id} is private: opened with a link that works for one hour`) + "\n");
       }
       openInBrowser(url);
-      g().json ? printJson({ url }) : process.stdout.write(`${url}\n`);
+      g().json ? printJson({ url, private: isPrivate }) : process.stdout.write(`${url}\n`);
+    });
+
+  program
+    .command("share")
+    .description("Make a link that opens a private sandbox's address for whoever you send it to; list the links, or revoke one")
+    .argument("<sandbox>", SANDBOX_ARG)
+    .argument("[port]", "only this port's address, such as 3000 (left out: every address of the sandbox)")
+    .option("--expires <duration>", "how long the link works, such as 1h or 7d (24h if left out, a year at most)")
+    .option("--note <text>", "who or what it is for, shown in --list")
+    .option("--list", "the sandbox's live links: what each opens, until when, when it was last used (never the link itself)")
+    .option("--revoke <id>", "stop a link working (its ID from --list)")
+    .option("--open", "also open the link in your browser")
+    .addHelpText(
+      "after",
+      `
+Examples:
+  fibre update my-app --private           only links open it from now on
+  fibre share my-app                      a link to send: works for 24 hours, in a browser or with curl
+  fibre share my-app 3000 --expires 1h    port 3000 only, for an hour
+  fibre share my-app --note "for Sam"     say who it is for
+  fibre share my-app --list               the live links
+  fibre share my-app --revoke <id>        stop one working
+
+A program sends the link's token in the x-fibre-link header instead of the address:
+  curl -H "x-fibre-link: <token>" https://<address>/api`,
+    )
+    .action(async (id: string, port: string | undefined, o) => {
+      const fibre = client(g());
+      const sid = await sandboxId(fibre, id);
+      if (o.list || o.revoke) {
+        if (port !== undefined || o.expires !== undefined || o.note !== undefined) throw new CliError(`--${o.list ? "list" : "revoke"} goes alone: fibre share ${id} --${o.list ? "list" : "revoke <id>"}`, EXIT.usage);
+      }
+      if (o.revoke) {
+        await fibre.fetch("DELETE", `/v1/sandboxes/${sid}/links/${encodeURIComponent(o.revoke)}`);
+        return g().json ? printJson({ id: sid, link: o.revoke, revoked: true }) : void process.stdout.write(`link ${o.revoke} of ${id} is revoked: it opens nothing from now on\n`);
+      }
+      if (o.list) {
+        const r = await fibre.json<{ private: boolean; links: Link[] }>("GET", `/v1/sandboxes/${sid}/links`);
+        if (g().json) return printJson(r);
+        if (!r.links.length) process.stdout.write(`No live links. Make one with: fibre share ${id}\n`);
+        else {
+          printTable(
+            ["ID", "OPENS", "WORKS UNTIL", "LAST USED", "NOTE"],
+            r.links.map((l) => [l.id, l.port === null ? "every address" : `port ${l.port}`, relative(l.expires_at), l.last_used_at ? relative(l.last_used_at) : "never", l.note ?? ""]),
+          );
+        }
+        if (!r.private) process.stderr.write(yellow(`${id} is public: anybody with its address reaches it, link or not. Keep it to links with: fibre update ${id} --private`) + "\n");
+        return;
+      }
+      const n = port === undefined ? undefined : portOf(port);
+      const now = await fibre.json<PortView>("GET", `/v1/sandboxes/${sid}`);
+      if (n !== undefined && !(now.public_ports ?? []).includes(n)) {
+        // giving a port an address is safe on a private sandbox; on a public one it opens the port to everybody, so that is asked for by name
+        if (!now.private) throw new CliError(`port ${n} of ${id} has no address yet, and ${id} is public. Make it private first (fibre update ${id} --private), or publish the port for everybody with: fibre url ${id} ${n}`, EXIT.usage);
+        await fibre.json<PortView>("PATCH", `/v1/sandboxes/${sid}`, { body: { public_ports: [...(now.public_ports ?? []), n] } });
+      }
+      const link = await fibre.json<NewLink>("POST", `/v1/sandboxes/${sid}/links`, {
+        body: { port: n, expires_in_sec: o.expires !== undefined ? seconds(o.expires) : undefined, note: o.note },
+      });
+      if (o.open) openInBrowser(link.url);
+      if (g().json) return printJson(link);
+      process.stdout.write(`${link.url}\n`);
+      process.stderr.write(dim(`Opens ${n === undefined ? `${id}'s addresses` : `port ${n} of ${id}`} for anybody who has it, until ${new Date(link.expires_at).toLocaleString()}. Stop it with: fibre share ${id} --revoke ${link.id}`) + "\n");
+      if (!link.private) process.stderr.write(yellow(`${id} is public: anybody with its address reaches it, link or not. Keep it to links with: fibre update ${id} --private`) + "\n");
     });
 
   program
