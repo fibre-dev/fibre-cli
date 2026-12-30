@@ -2,6 +2,7 @@ import { Command } from "commander";
 import type { Fibre } from "@fibre-dev/sdk";
 import { CliError, EXIT, client, type GlobalOptions } from "../context.js";
 import { SANDBOX_ARG, sandboxId } from "../names.js";
+import { sshShell } from "./ssh.js";
 
 /**
  * An interactive terminal in a sandbox, over a WebSocket: a single-use ticket first, then JSON frames with
@@ -60,8 +61,11 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .command("shell")
     .description("Open an interactive shell in a sandbox (wakes it if it is asleep)")
     .argument("<sandbox>", SANDBOX_ARG)
-    .action(async (id: string) => {
+    .option("--no-ssh", "use Fibre's own terminal instead of SSH")
+    .action(async (id: string, o) => {
       const fibre = client(g());
-      process.exitCode = await openShell(fibre, await sandboxId(fibre, id));
+      const sid = await sandboxId(fibre, id);
+      const viaSsh = o.ssh === false ? null : await sshShell(fibre, sid);
+      process.exitCode = viaSsh ?? (await openShell(fibre, sid));
     });
 }

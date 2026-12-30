@@ -5,6 +5,7 @@ import { CliError, EXIT, client, collect, list, pairs, seconds, type GlobalOptio
 import { NAME_LABEL, SANDBOX_ARG, freeName, sandboxId } from "../names.js";
 import { bold, dim, printFields, printJson, printTable, relative, status } from "../output.js";
 import { openShell } from "./shell.js";
+import { sshShell } from "./ssh.js";
 
 /** The options that describe a new sandbox, shared by `create` and `run`. */
 export function withCreateOptions(cmd: Command): Command {
@@ -102,7 +103,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
     if (g().json) printJson(sbx.data);
     else if (o.shell) process.stderr.write(`${dim("sandbox")} ${bold(sbx.id)}\n`);
     else printSandbox(sbx.data);
-    if (o.shell) process.exitCode = await openShell(fibre, sbx.id);
+    if (o.shell) process.exitCode = (await sshShell(fibre, sbx.id)) ?? (await openShell(fibre, sbx.id));
   });
 
   program

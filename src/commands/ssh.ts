@@ -119,7 +119,9 @@ function writeHost(alias: string, user: string, info: SshInfo): string[] {
 /** `ssh` with this terminal; a signal this CLI gets (a script's kill, a closed terminal) is passed on, so ssh never outlives it. */
 function runSsh(args: string[]): Promise<number> {
   return new Promise((resolve, reject) => {
-    const child = spawn("ssh", args, { stdio: "inherit" });
+    // a terminal with no TERM would reach the sandbox as "unknown", which tmux and editors refuse
+    const env = process.env.TERM ? process.env : { ...process.env, TERM: "xterm-256color" };
+    const child = spawn("ssh", args, { stdio: "inherit", env });
     const pass = (sig: NodeJS.Signals) => () => child.kill(sig);
     const handlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((sig) => [sig, pass(sig)] as const);
     for (const [sig, h] of handlers) process.on(sig, h);
@@ -127,6 +129,27 @@ function runSsh(args: string[]): Promise<number> {
     child.on("error", (e) => { done(); reject(new CliError(`ssh did not start: ${e.message}`, EXIT.failed)); });
     child.on("close", (code, signal) => { done(); resolve(code ?? (signal ? 128 + (os.constants.signals[signal] ?? 1) : EXIT.failed)); });
   });
+}
+
+/**
+ * A shell through SSH, for `fibre shell` and `fibre create --shell`: on Fibre's default image the SSH server runs in the
+ * sandbox's own process tree, so what is started from the shell (tmux, an agent) outlives a long sleep or a fork; the
+ * SSH service gives other images a plain shell itself. Null when SSH cannot be used here (no ssh program, or a key that
+ * may not add SSH keys): the caller opens the engine's terminal instead.
+ */
+export async function sshShell(fibre: Fibre, nameOrId: string): Promise<number | null> {
+  if (spawnSync("ssh", ["-V"], { stdio: "ignore" }).error) return null;
+  let target: { user: string; info: SshInfo; options: string[] };
+  try {
+    const { user } = await sshUser(fibre, nameOrId);
+    await ensureKey(fibre);
+    const { info, options } = await connection(fibre);
+    target = { user, info, options };
+  } catch (e) {
+    if (e instanceof FibreError) return null;
+    throw e;
+  }
+  return runSsh([...target.options, "-t", "-o", "LogLevel=ERROR", `${target.user}@${target.info.host}`]);
 }
 
 export function register(program: Command, g: () => GlobalOptions): void {
