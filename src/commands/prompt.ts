@@ -85,7 +85,7 @@ function codexEvent(e: any, out: (s: string) => void, state: { result?: any }): 
 const signInHint = (sandbox: string, agent: Agent) =>
   agent === "codex"
     ? `Codex is not signed in here. Sign in once: fibre ssh ${sandbox}, then run codex and choose sign in; or store a key with fibre secret set CODEX_API_KEY and add --secret CODEX_API_KEY.`
-    : `Claude Code is not signed in here. Sign in once: fibre ssh ${sandbox}, then run claude and /login; or store a key with fibre secret set ANTHROPIC_API_KEY and add --secret ANTHROPIC_API_KEY.`;
+    : `Claude Code is not signed in here. Keep your sign-in out of the sandbox: store an API key (fibre secret set ANTHROPIC_API_KEY) or, with a Claude subscription, the token of claude setup-token (fibre secret set CLAUDE_CODE_OAUTH_TOKEN), then add --secret with its name: the sandbox holds a stand-in and only Anthropic's API receives the real one. Or sign in inside the sandbox once: fibre ssh ${sandbox}, then run claude and /login.`;
 
 export function register(program: Command, g: () => GlobalOptions): void {
   program
