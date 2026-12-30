@@ -62,6 +62,9 @@ If none of these is set up, tell the user: install the CLI (`curl -fsSL https://
 - A `429` with `"type":"fibre_secret_cap"` means this sandbox used a key as often as its owner allows: wait the
   `retry-after` seconds and go on; do not switch keys or hosts to get around it. When a key does not seem to work,
   `fibre secret check <sandbox>` says where the problem is, and `fibre secret log <sandbox>` shows what was sent.
+- Before a change that is hard to take back (a migration, a mass delete, an upgrade), take a checkpoint:
+  `fibre checkpoint <sandbox> before-<what>`. If it goes wrong, say so and offer `fibre rewind <sandbox> before-<what>`;
+  a rewind discards everything in the sandbox since the checkpoint, so it is the user's call, not yours.
 - Don't print API keys or browser `cdp_url` links in answers; anyone who has them gets access.
 - A sandbox that went to sleep needs nothing: the next command wakes it.
 

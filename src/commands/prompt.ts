@@ -3,11 +3,13 @@ import { CliError, EXIT, client, collect, type GlobalOptions } from "../context.
 import { SANDBOX_ARG, sandboxId } from "../names.js";
 import { bold, dim } from "../output.js";
 import { startAndStream, startCommand } from "../stream.js";
+import { checkpointBeforeTurn } from "./checkpoints.js";
 
 /**
  * `fibre prompt`: give a coding agent in a sandbox a task and watch its steps. Claude Code (or Codex) runs as the
  * sandbox's own user without permission prompts, the way their makers document it for an isolated machine, in the
- * project folder; the next prompt continues the same conversation unless --new. The agent signs in with the user's
+ * project folder; the next prompt continues the same conversation unless --new. A checkpoint of the sandbox is taken
+ * before each turn (`fibre rewind` undoes the turn, shell commands and all). The agent signs in with the user's
  * own account, set up once in the sandbox, or a stored secret passed with --secret.
  */
 
@@ -100,6 +102,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .option("--secret <NAME>", "a stored secret the agent gets as an environment variable, such as ANTHROPIC_API_KEY (repeat for more)", collect)
     .option("-d, --detach", "start it in the background and print its command ID (follow it with `fibre logs`)")
     .option("--raw", "print the agent's own JSON events instead of its steps")
+    .option("--no-checkpoint", "do not take a checkpoint of the sandbox before this turn")
     .addHelpText(
       "after",
       `
@@ -112,7 +115,10 @@ Examples:
   fibre prompt my-app --new "review the README"
   fibre prompt my-app --agent codex "fix the lint errors"
   fibre prompt my-app --secret ANTHROPIC_API_KEY "upgrade the dependencies"
-  fibre prompt my-app --agent codex --secret CODEX_API_KEY "fix the lint errors"`,
+  fibre prompt my-app --agent codex --secret CODEX_API_KEY "fix the lint errors"
+
+Before each turn Fibre takes a checkpoint of the sandbox (files, memory, running programs). Not what you wanted?
+  fibre rewind my-app                                    the sandbox is back where it was before the turn`,
     )
     .action(async (nameOrId: string, words: string[], o) => {
       const task = words.join(" ").trim();
@@ -130,6 +136,13 @@ Examples:
         },
         secrets: o.secret,
       };
+      // a save point first: whatever the agent does in this turn, in files or through the shell, is one command to undo
+      if (o.checkpoint !== false) {
+        const cp = await checkpointBeforeTurn(fibre, id, task);
+        if (!g().json && !o.raw) {
+          process.stderr.write(dim(cp.name ? `checkpoint ${cp.name} · undo this turn with: fibre rewind ${nameOrId}` : `no checkpoint for this turn (${cp.why})`) + "\n");
+        }
+      }
       if (o.detach) {
         const started = await startCommand(fibre, id, body);
         if (g().json) return void process.stdout.write(JSON.stringify(started) + "\n");

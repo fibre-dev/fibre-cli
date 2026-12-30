@@ -497,6 +497,47 @@ await test("what a secret may be used for: read-only, allow and deny rules; Fibr
   assert.equal(fibre(["secret", "delete", name]).code, 0);
 });
 
+await test("checkpoints and rewind: a save point, damage, back in place; the rewind undone; what prompt takes before a turn", () => {
+  const made = fibre(["create", "--label", `run=${RUN}`, "--lifetime", "15m", "--json"]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.json.id;
+  cleanup.sandboxes.add(id);
+  const sh = (cmd) => fibre(["exec", id, "--", "sh", "-c", cmd]).stdout.trim();
+  const url = fibre(["url", id]).stdout.trim();
+  assert.match(fibre(["checkpoints", id]).stdout, /has no checkpoints yet/);
+  assert.equal(fibre(["rewind", id, "-y", "--json"]).json.error.code, "no_checkpoints");
+  sh("mkdir -p /work/project && echo ok > /work/project/app.txt && echo one > /tmp/state");
+  const taken = fibre(["checkpoint", id, "good", "--note", "all well"]);
+  assert.equal(taken.code, 0, taken.stderr);
+  assert.match(taken.stdout, new RegExp(`checkpoint good of ${id} taken`));
+  assert.equal(fibre(["checkpoint", id, "good", "--json"]).json.error.code, "checkpoint_exists");
+  assert.equal(fibre(["checkpoint", id, "Not A Name"]).code, 3);
+  sh("rm -rf /work/project; echo broken > /tmp/state");
+  assert.equal(sh("cat /tmp/state; ls /work/project 2>/dev/null"), "broken");
+  // back in place: the files as they were, the same sandbox and address, and the present kept to come back to
+  const back = fibre(["rewind", id, "good", "-y", "--json"]);
+  assert.equal(back.code, 0, back.stdout + back.stderr);
+  assert.equal(back.json.rewound_to.name, "good");
+  assert.match(back.json.undo, /^cp-\d+$/);
+  assert.equal(sh("cat /tmp/state; ls /work/project"), "one\napp.txt");
+  assert.equal(fibre(["url", id]).stdout.trim(), url);
+  const undone = fibre(["rewind", id, back.json.undo, "-y"]);
+  assert.match(undone.stdout, new RegExp(`${id} is back at ${back.json.undo}`));
+  assert.equal(sh("cat /tmp/state; ls /work/project 2>/dev/null"), "broken");
+  assert.equal(fibre(["rewind", id, "never-taken", "-y", "--json"]).json.error.code, "checkpoint_not_found");
+  // prompt takes one before the turn (the agent itself is not signed in here: only the checkpoint is looked at)
+  const turn = fibre(["prompt", id, "say hi"]);
+  assert.match(turn.stderr, new RegExp(`checkpoint turn-1 · undo this turn with: fibre rewind ${id}`));
+  assert.ok(!fibre(["prompt", id, "--no-checkpoint", "say hi"]).stderr.includes("checkpoint turn-"));
+  const list = fibre(["checkpoints", id, "--json"]).json;
+  assert.deepEqual(list.filter((c) => c.why !== "rewind").map((c) => [c.name, c.why, c.note]), [["turn-1", "prompt", "say hi"], ["good", "user", "all well"]]);
+  assert.match(fibre(["checkpoints", id]).stdout, /turn-1\s+.*before a prompt: "say hi"/);
+  assert.equal(fibre(["checkpoints", id, "--delete", "good"]).code, 0);
+  assert.ok(!fibre(["checkpoints", id, "--json"]).json.some((c) => c.name === "good"));
+  assert.equal(fibre(["delete", id]).code, 0);
+  cleanup.sandboxes.delete(id);
+});
+
 await test("delete", () => {
   assert.equal(fibre(["delete", SBX]).code, 0);
   cleanup.sandboxes.delete(SBX);
