@@ -80,7 +80,8 @@ fibre open web
 | `fibre url`, `open`, `browser`, `desktop` | The sandbox's public address, its browser's links, its desktop's link |
 | `fibre url <sandbox> <port>` | Publish another port at its own address (`--close` takes it down) |
 | `fibre snapshot create`, `list`, `delete` | Save a sandbox's whole state with its memory, and start new sandboxes from it |
-| `fibre secret set`, `list`, `delete` | Store secrets, encrypted; `--secret NAME` on `exec` gives one to that command, on `create` to every command in the sandbox |
+| `fibre secret set`, `import`, `list`, `delete` | Store API keys as protected secrets: the sandbox holds a stand-in, and the real key is added only on requests to the service it belongs to. `--secret NAME` on `exec` gives one to that command, on `create` to every command in the sandbox |
+| `fibre secret show`, `block`, `unblock` | See how a sandbox uses its secrets, and take one away from a single sandbox |
 | `fibre key create`, `list`, `revoke` | API keys, including keys that work on one sandbox only |
 | `fibre usage` | What you have spent, and how close you are to your plan's limits |
 
