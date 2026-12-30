@@ -6,7 +6,7 @@ import { runAttached, startAndStream, startCommand } from "../stream.js";
 import { createNamed, withCreateOptions } from "./sandboxes.js";
 
 /** `fibre exec id -- ls -la` keeps the arguments; `fibre exec id "ls | wc -l"` runs one string in a shell. */
-function commandLine(args: string[]): string[] {
+export function commandLine(args: string[]): string[] {
   if (!args.length) throw new CliError("Give the command to run after `--`, for example: fibre exec my-app -- ls -la", EXIT.usage);
   return args.length === 1 && /[\s|&;<>$`*]/.test(args[0]) ? ["sh", "-c", args[0]] : args;
 }
