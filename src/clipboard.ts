@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -58,4 +59,72 @@ export function copyText(text: string): boolean {
     if (!r.error && r.status === 0) return true;
   }
   return false;
+}
+
+/** The port inside the sandbox where its `xclip` and `wl-paste` (Fibre's default image) look for this computer's clipboard. */
+export const BRIDGE_PORT = 52340;
+
+export interface ClipboardBridge {
+  /** for `ssh -R` */
+  forward: string;
+  /** images sent so far */
+  served: () => number;
+  close: () => void;
+}
+
+/**
+ * The clipboard bridge of `fibre shell` and `fibre ssh`: a small local server, forwarded to BRIDGE_PORT inside the
+ * sandbox, that answers whether the clipboard holds an image and sends it as PNG. Only an image, never text, and only
+ * while the shell is open. On macOS and Linux it listens on a socket file in `dir` that only this user can open; on
+ * Windows on this computer's loopback. Null if it could not start (the shell goes on without it).
+ */
+export async function clipboardBridge(dir: string): Promise<ClipboardBridge | null> {
+  let cached: { at: number; image: Buffer | null } | null = null;
+  // an agent asks what is there, then for the image: one read of the clipboard for both
+  const read = () => {
+    if (!cached || Date.now() - cached.at > 3000) cached = { at: Date.now(), image: clipboardImage() };
+    return cached.image;
+  };
+  let served = 0;
+  const server = createServer((req, res) => {
+    if (req.method !== "GET") return void res.writeHead(405).end();
+    if (req.url === "/type") {
+      const image = read();
+      return void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ image: !!image }));
+    }
+    if (req.url === "/image.png") {
+      const image = read();
+      if (!image) return void res.writeHead(404).end();
+      served++;
+      return void res.writeHead(200, { "content-type": "image/png", "content-length": image.length }).end(image);
+    }
+    res.writeHead(404).end();
+  });
+  const sock = join(dir, `clipboard-${process.pid}.sock`);
+  const useSocket = process.platform !== "win32" && sock.length < 100 && !sock.includes(":");
+  try {
+    const forward = await new Promise<string>((resolve, reject) => {
+      server.once("error", reject);
+      if (useSocket) {
+        rmSync(sock, { force: true });
+        server.listen(sock, () => {
+          chmodSync(sock, 0o600);
+          resolve(`${BRIDGE_PORT}:${sock}`);
+        });
+      } else {
+        server.listen(0, "127.0.0.1", () => resolve(`${BRIDGE_PORT}:127.0.0.1:${(server.address() as { port: number }).port}`));
+      }
+    });
+    return {
+      forward,
+      served: () => served,
+      close: () => {
+        server.close();
+        if (useSocket) rmSync(sock, { force: true });
+      },
+    };
+  } catch {
+    server.close();
+    return null;
+  }
 }

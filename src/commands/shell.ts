@@ -62,10 +62,11 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .description("Open an interactive shell in a sandbox (wakes it if it is asleep)")
     .argument("<sandbox>", SANDBOX_ARG)
     .option("--no-ssh", "use Fibre's own terminal instead of SSH")
+    .option("--no-paste", "no clipboard bridge: Ctrl+V of an image inside cannot read this computer's clipboard")
     .action(async (id: string, o) => {
       const fibre = client(g());
       const sid = await sandboxId(fibre, id);
-      const viaSsh = o.ssh === false ? null : await sshShell(fibre, sid);
+      const viaSsh = o.ssh === false ? null : await sshShell(fibre, sid, o.paste !== false);
       process.exitCode = viaSsh ?? (await openShell(fibre, sid));
     });
 }

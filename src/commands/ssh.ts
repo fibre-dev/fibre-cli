@@ -10,6 +10,7 @@ import { configDir } from "../config.js";
 import { CliError, EXIT, client, type GlobalOptions } from "../context.js";
 import { NAME_LABEL, SANDBOX_ARG, sandboxId } from "../names.js";
 import { dim, printJson, printTable, relative } from "../output.js";
+import { clipboardBridge } from "../clipboard.js";
 
 /**
  * SSH into a sandbox: the real `ssh`, through fibre's SSH service, with a key this CLI
@@ -132,12 +133,36 @@ function runSsh(args: string[]): Promise<number> {
 }
 
 /**
+ * `ssh` for an interactive shell, with the clipboard bridge unless `paste` is false: Ctrl+V of an image in an agent
+ * inside (Claude Code) reads this computer's clipboard image while the shell is open. Said once on first use, and on
+ * the way out when images were sent.
+ */
+async function runShell(args: string[], paste: boolean): Promise<number> {
+  const bridge = paste ? await clipboardBridge(sshDir()) : null;
+  if (bridge) {
+    const marker = join(sshDir(), "clipboard-notice");
+    if (!existsSync(marker)) {
+      process.stderr.write(dim("Ctrl+V of an image in an agent inside (Claude Code) reads this computer's clipboard image while the shell is open; never text. --no-paste turns it off.\n"));
+      try { writeFileSync(marker, ""); } catch {}
+    }
+  }
+  try {
+    // LogLevel=ERROR: a second shell to the same sandbox shares the first one's bridge without a warning
+    return await runSsh([...(bridge ? ["-R", bridge.forward] : []), "-o", "LogLevel=ERROR", ...args]);
+  } finally {
+    bridge?.close();
+    const n = bridge?.served() ?? 0;
+    if (n) process.stderr.write(dim(`sent ${n} clipboard image${n === 1 ? "" : "s"} to the sandbox\n`));
+  }
+}
+
+/**
  * A shell through SSH, for `fibre shell` and `fibre create --shell`: on Fibre's default image the SSH server runs in the
  * sandbox's own process tree, so what is started from the shell (tmux, an agent) outlives a long sleep or a fork; the
  * SSH service gives other images a plain shell itself. Null when SSH cannot be used here (no ssh program, or a key that
  * may not add SSH keys): the caller opens the engine's terminal instead.
  */
-export async function sshShell(fibre: Fibre, nameOrId: string): Promise<number | null> {
+export async function sshShell(fibre: Fibre, nameOrId: string, paste = true): Promise<number | null> {
   if (spawnSync("ssh", ["-V"], { stdio: "ignore" }).error) return null;
   let target: { user: string; info: SshInfo; options: string[] };
   try {
@@ -149,7 +174,7 @@ export async function sshShell(fibre: Fibre, nameOrId: string): Promise<number |
     if (e instanceof FibreError) return null;
     throw e;
   }
-  return runSsh([...target.options, "-t", "-o", "LogLevel=ERROR", `${target.user}@${target.info.host}`]);
+  return runShell([...target.options, "-t", `${target.user}@${target.info.host}`], paste);
 }
 
 export function register(program: Command, g: () => GlobalOptions): void {
@@ -159,6 +184,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .argument("<sandbox>", SANDBOX_ARG)
     .argument("[command...]", "a command to run instead of a shell, after --")
     .option("--config", "add <sandbox>.fibre to your SSH settings instead of connecting")
+    .option("--no-paste", "no clipboard bridge: Ctrl+V of an image inside cannot read this computer's clipboard")
     .addHelpText(
       "after",
       `
@@ -182,7 +208,9 @@ Examples:
         process.stdout.write(`\nConnect with: ssh ${alias}\nIn VS Code or Cursor: Remote-SSH: Connect to Host…, then ${alias}\n`);
         return;
       }
-      process.exitCode = await runSsh([...options, ...(command.length ? [] : ["-t"]), `${user}@${info.host}`, ...command]);
+      process.exitCode = command.length
+        ? await runSsh([...options, `${user}@${info.host}`, ...command])
+        : await runShell([...options, "-t", `${user}@${info.host}`], o.paste !== false);
     });
 
   program
