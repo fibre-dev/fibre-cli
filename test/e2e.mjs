@@ -387,10 +387,26 @@ await test("protected secrets: the sandbox holds a stand-in, the service gets th
   assert.ok(!held.includes(value));
   const use = () => fibre(["exec", id, "--", "sh", "-c", `curl -s -m 20 -o /dev/null -w "%{http_code}" -u "user:$${name}" https://httpbin.org/basic-auth/user/${value}`]).stdout.trim();
   assert.equal(use(), "200", "the service got the real value");
+  // check: from inside the sandbox, the stand-in is in place, the host answers with the real key added, the tools trust it
+  const check = fibre(["secret", "check", id, "--json"]);
+  assert.equal(check.code, 0, check.stdout + check.stderr);
+  const found = (c) => check.json.findings.find((f) => f.secret === name && f.check === c);
+  assert.equal(found("stand-in").ok, true);
+  assert.equal(found("httpbin.org").ok, true, JSON.stringify(found("httpbin.org")));
+  assert.match(found("httpbin.org").detail, /with the real key added by Fibre/);
+  assert.equal(check.json.trust.find((x) => x.name === "curl").result, "ok");
+  assert.ok(check.json.trust.every((x) => x.result === "ok" || x.result === "absent"), JSON.stringify(check.json.trust));
+  assert.equal(check.json.failed, 0);
+  assert.ok(!check.stdout.includes(value));
+  assert.match(fibre(["secret", "check", id]).stdout, /All good/);
+  // a variable something in the sandbox overwrote is found, with what to do
   const blocked = fibre(["secret", "block", id, name]);
   assert.equal(blocked.code, 0, blocked.stderr);
   assert.match(blocked.stdout, /is blocked for/);
   assert.notEqual(use(), "200");
+  const off = fibre(["secret", "check", id]);
+  assert.equal(off.code, 1);
+  assert.match(off.stdout, new RegExp(`blocked for this sandbox[\\s\\S]*fibre secret unblock ${id} ${name}`));
   assert.equal(fibre(["secret", "unblock", id, name]).code, 0);
   assert.equal(use(), "200");
   assert.equal(fibre(["delete", id]).code, 0);
@@ -398,7 +414,7 @@ await test("protected secrets: the sandbox holds a stand-in, the service gets th
   assert.equal(fibre(["secret", "delete", name]).code, 0);
 });
 
-await test("what a secret may be used for: read-only, allow and deny rules; Fibre answers a request outside them; update without the value", () => {
+await test("what a secret may be used for: read-only, allow and deny rules; Fibre answers a request outside them; update without the value; the log; a cap", async () => {
   const name = `CLI_E2E_R_${Date.now()}`;
   const value = `rv${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
   assert.equal(fibre(["secret", "set", name, "--direct", "--read-only"], { input: value }).code, 2);
@@ -436,10 +452,43 @@ await test("what a secret may be used for: read-only, allow and deny rules; Fibr
   assert.match(show.stdout, new RegExp(`${name}\\s+protected\\s+httpbin\\.org\\s+read-only \\+1, not DELETE /\\*\\*`));
   const row = fibre(["secret", "list", "--json"]).json.find((x) => x.name === name);
   assert.deepEqual([row.read_only, row.allow, row.deny, row.version], [true, ["POST /anything/items"], ["DELETE /**"], 1]);
+  // the request log: what this sandbox did with the key, and what was refused, oldest first
+  const log = fibre(["secret", "log", id, name, "--json"]);
+  assert.equal(log.code, 0, log.stderr);
+  const lines = log.json.map((e) => [e.method, e.path, e.status, e.refused, e.kind]);
+  assert.deepEqual(lines.slice(0, 4), [
+    ["GET", "/bearer", 200, null, null],
+    ["POST", "/anything/items", 403, "rule", null],
+    ["POST", "/anything/graphql", 200, null, "query"],
+    ["POST", "/anything/graphql", 403, "rule", "mutation"],
+  ]);
+  assert.ok(log.json.every((e) => e.secret === name && e.host === "httpbin.org" && !JSON.stringify(e).includes(value)));
+  const refusedOnly = fibre(["secret", "log", id, "--refused", "--json"]).json;
+  assert.ok(refusedOnly.length >= 3 && refusedOnly.every((e) => e.refused === "rule" && e.reason));
+  const table = fibre(["secret", "log", id, "-n", "2"]);
+  assert.match(table.stdout, /TIME\s+SECRET\s+REQUEST\s+ANSWER/);
+  assert.match(table.stdout, /POST httpbin\.org\/anything\/other\s+refused: /);
+  assert.match(table.stdout, /Older requests are not shown/);
+  assert.equal(fibre(["secret", "log", id, "--since", "soon"]).code, 2);
+  assert.deepEqual(fibre(["secret", "log", id, "NO_SUCH_SECRET_HERE", "--json"]).json, []);
   // one rule off, then all of them
   assert.equal(fibre(["secret", "update", name, "--remove", "POST /nothing"]).code, 2);
   assert.deepEqual(fibre(["secret", "update", name, "--remove", "post /anything/items", "--json"]).json.allow, []);
   assert.equal(fibre(["secret", "update", name]).code, 2);
+  // a cap: three a minute for each sandbox; the fourth is Fibre's 429 with when it works again; then the cap comes off
+  if (new Date().getSeconds() > 45) await new Promise((r) => setTimeout(r, (61 - new Date().getSeconds()) * 1000));
+  const capped = fibre(["secret", "update", name, "--any-request", "--per-minute", "3", "--per-day", "100"]);
+  assert.match(capped.stdout, /At most 3 a minute and 100 a day from each sandbox/);
+  const one = () => fibre(["exec", id, "--", "sh", "-c", `curl -s -m 20 -D - -w " %{http_code}" -H "Authorization: Bearer $${name}" https://httpbin.org/bearer`]).stdout;
+  const burst = [one(), one(), one(), one()];
+  assert.deepEqual(burst.map((b) => b.trim().slice(-3)), ["200", "200", "200", "429"], burst[3]);
+  assert.match(burst[3], /"type":"fibre_secret_cap"/);
+  assert.ok(burst[3].includes(`fibre secret update ${name} --per-minute 6`) && /retry-after: \d+/i.test(burst[3]) && /x-fibre-refused: cap/i.test(burst[3]), burst[3]);
+  assert.match(fibre(["secret", "show", id]).stdout, /any request, 3\/min, 100\/day/);
+  assert.equal(fibre(["secret", "log", id, "--refused", "--json"]).json.at(-1).refused, "cap");
+  assert.equal(fibre(["secret", "update", name, "--no-cap", "--per-day", "5"]).code, 2);
+  const uncapped = fibre(["secret", "update", name, "--no-cap", "--json"]).json;
+  assert.deepEqual([uncapped.per_minute, uncapped.per_day], [null, null]);
   const open = fibre(["secret", "update", name, "--any-request"]);
   assert.match(open.stdout, /any request to httpbin\.org/);
   assert.match(curl("-X DELETE https://httpbin.org/anything/other"), / 200$/);

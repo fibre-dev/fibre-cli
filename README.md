@@ -81,7 +81,9 @@ fibre open web
 | `fibre url <sandbox> <port>` | Publish another port at its own address (`--close` takes it down) |
 | `fibre snapshot create`, `list`, `delete` | Save a sandbox's whole state with its memory, and start new sandboxes from it |
 | `fibre secret set`, `import`, `list`, `delete` | Store API keys as protected secrets: the sandbox holds a stand-in, and the real key is added only on requests to the service it belongs to. `--secret NAME` on `exec` gives one to that command, on `create` to every command in the sandbox |
-| `fibre secret update` | Limit what a key may be used for, without giving its value again: `--read-only` (clone, fetch and `gh pr list` work; push and merge are refused), `--allow "POST /v1/messages"`, `--deny "DELETE /**"` |
+| `fibre secret update` | Limit what a key may be used for, without giving its value again: `--read-only` (clone, fetch and `gh pr list` work; push and merge are refused), `--allow "POST /v1/messages"`, `--deny "DELETE /**"`; `--per-minute` and `--per-day` cap how often each sandbox uses it |
+| `fibre secret log <sandbox>` | What an agent did with your keys: every request made with each one, and every request refused (`--refused`, `--since 1h`, `-f` to follow) |
+| `fibre secret check <sandbox>` | Is it me or Fibre? Checks inside the sandbox that each key is in place, reaches its service, and is trusted by the sandbox's tools |
 | `fibre secret show`, `block`, `unblock` | See how a sandbox uses its secrets, and take one away from a single sandbox |
 | `fibre key create`, `list`, `revoke` | API keys, including keys that work on one sandbox only |
 | `fibre usage` | What you have spent, and how close you are to your plan's limits |

@@ -41,6 +41,9 @@ fibre delete "$SBX"
 | `fibre snapshot create <name> --from <id>` | save a sandbox's whole state with its memory; `fibre create --snapshot <name>` starts new sandboxes from it |
 | `fibre secret set NAME` (value from a pipe or a hidden prompt; `--host` where a key is sent, `--direct` for a value in the sandbox), `import .env`, `list`, `delete` | stored secrets, protected by default (the sandbox holds a stand-in); `fibre create --secret NAME` gives one to a sandbox, `fibre exec <id> --secret NAME -- …` to that command only; `--secret VAR=NAME` under another variable, `--secret-file /path=NAME` as a file |
 | `fibre secret update NAME` `--read-only`, `--allow "METHODS PATH"`, `--deny "METHODS PATH"`, `--any-request` (also on `set`) | what a protected secret may be used for, changed without its value; a request outside the rules gets a 403 from Fibre that names the command to allow it |
+| `fibre secret log <sandbox> [NAME]` (`--refused`, `--since 1h`, `-n`, `-f`, `--json`) | every request the sandbox made with each protected secret and how it was answered, and every request Fibre refused with its reason |
+| `fibre secret check <sandbox>` (`--json`) | from inside the sandbox: each secret's stand-in is in place, a request reaches its host with the key, the sandbox's tools trust the certificate; exits 1 with what to change |
+| `fibre secret update NAME --per-minute N --per-day N` (`--no-cap`) | the most requests one sandbox may send with the key; past it a 429 with `retry-after` |
 | `fibre secret show <sandbox>`, `block <sandbox> NAME`, `unblock <sandbox> NAME` | what a sandbox has and how it used each secret; take one away from a sandbox at once |
 
 Docs: https://docs.fibre.dev/sdks/cli

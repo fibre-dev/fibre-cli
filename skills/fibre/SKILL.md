@@ -59,6 +59,9 @@ If none of these is set up, tell the user: install the CLI (`curl -fsSL https://
 - A request answered `403` with `"type":"fibre_secret_rule"` was refused by Fibre, not by the service: the secret is
   limited in what it may be used for (read-only, or allow and deny rules). Do not retry or work around it; tell the
   user what was refused and the command the answer names (`fibre secret update NAME --allow "…"`), which is theirs to run.
+- A `429` with `"type":"fibre_secret_cap"` means this sandbox used a key as often as its owner allows: wait the
+  `retry-after` seconds and go on; do not switch keys or hosts to get around it. When a key does not seem to work,
+  `fibre secret check <sandbox>` says where the problem is, and `fibre secret log <sandbox>` shows what was sent.
 - Don't print API keys or browser `cdp_url` links in answers; anyone who has them gets access.
 - A sandbox that went to sleep needs nothing: the next command wakes it.
 

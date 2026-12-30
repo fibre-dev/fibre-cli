@@ -1,9 +1,10 @@
 import { Command } from "commander";
 import { CliError, EXIT, client, collect, type GlobalOptions } from "../context.js";
 import { SANDBOX_ARG, sandboxId } from "../names.js";
-import { dim, printJson, printTable, relative } from "../output.js";
+import { dim, printJson, printTable, red, relative } from "../output.js";
 import { readFileSync } from "node:fs";
 import { readAll, readHidden } from "./auth.js";
+import { registerCheck } from "./secret-check.js";
 
 /**
  * `fibre secret`: store secrets and give them to sandboxes by name. A secret is **protected** unless you say
@@ -15,6 +16,18 @@ interface Rules {
   read_only?: boolean;
   allow?: string[];
   deny?: string[];
+  /** the most requests one sandbox may send with it in a minute, and in 24 hours */
+  per_minute?: number | null;
+  per_day?: number | null;
+}
+
+/** `--per-minute`, `--per-day`: a whole number from 1 to a million. */
+function capOption(flag: string) {
+  return (v: string): number => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < 1 || n > 1_000_000) throw new CliError(`${flag} takes a whole number from 1 to 1000000.`, EXIT.usage);
+    return n;
+  };
 }
 
 interface SecretInfo extends Rules {
@@ -38,14 +51,15 @@ const goesTo = (s: SecretInfo): string => {
 export function allowed(r: Rules | null | undefined): string {
   const a = r?.allow ?? [];
   const d = r?.deny ?? [];
-  if (!r?.read_only && !a.length && !d.length) return "any request";
+  const caps = [r?.per_minute ? `${r.per_minute}/min` : "", r?.per_day ? `${r.per_day}/day` : ""].filter(Boolean);
+  if (!r?.read_only && !a.length && !d.length) return ["any request", ...caps].join(", ");
   const parts: string[] = [];
   if (r?.read_only) parts.push(a.length ? `read-only +${a.length}` : "read-only");
   else if (a.length === 1) parts.push(a[0]);
   else if (a.length) parts.push(`${a.length} allow rules`);
   if (d.length === 1) parts.push(`not ${d[0]}`);
   else if (d.length) parts.push(`${d.length} deny rules`);
-  return parts.join(", ");
+  return [...parts, ...caps].join(", ");
 }
 
 /** The same in sentences, every rule shown. Empty when the secret has no rules. */
@@ -57,7 +71,40 @@ export function describeRules(r: Rules): string {
   else if (a.length) lines.push("Fibre adds it only to:");
   for (const rule of a) lines.push(`  ${rule}`);
   if (d.length) lines.push("Never to:", ...d.map((rule) => `  ${rule}`));
+  const caps = [r.per_minute ? `${r.per_minute} a minute` : "", r.per_day ? `${r.per_day} a day` : ""].filter(Boolean);
+  if (caps.length) lines.push(`At most ${caps.join(" and ")} from each sandbox; past that Fibre answers 429 until it works again.`);
   return lines.length ? lines.join("\n") + "\n" : "";
+}
+
+/** One line of a sandbox's request log. */
+interface LogEntry {
+  at: string;
+  secret: string;
+  method: string;
+  host: string;
+  path: string;
+  kind: "query" | "mutation" | null;
+  status: number;
+  refused: "rule" | "cap" | "misplaced" | null;
+  reason: string | null;
+}
+
+/** `--since`: a time, or how far back from now (`90s`, `10m`, `2h`, `3d`). */
+export function sinceTime(when: string, now = Date.now()): string {
+  const back = /^(\d+)\s*(s|m|h|d)$/.exec(when.trim());
+  if (back) return new Date(now - Number(back[1]) * { s: 1, m: 60, h: 3600, d: 86400 }[back[2] as "s" | "m" | "h" | "d"] * 1000).toISOString();
+  const t = new Date(when);
+  if (Number.isNaN(t.getTime())) throw new CliError(`--since ${when}: give how far back (10m, 2h, 3d) or a time (2026-12-30T09:00:00Z).`, EXIT.usage);
+  return t.toISOString();
+}
+
+/** A log line's cells: when, which secret, the request, and how it was answered. */
+export function logRow(e: LogEntry, now = new Date()): string[] {
+  const at = new Date(e.at);
+  const clock = at.toTimeString().slice(0, 8);
+  const sameDay = at.toDateString() === now.toDateString();
+  const answer = e.refused ? red(`refused: ${e.reason ?? (e.refused === "rule" ? "outside its rules" : e.refused === "cap" ? "over its cap" : "the key was sent where it is not added")}`) : String(e.status);
+  return [sameDay ? clock : `${at.toISOString().slice(0, 10)} ${clock}`, e.secret, `${e.method} ${e.host}${e.path}${e.kind ? ` (${e.kind})` : ""}`, answer];
 }
 
 /** What a `set` did, in words: where the value can go, and how to use it. */
@@ -108,6 +155,8 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .option("--read-only", "add it only to requests that read: GET, HEAD, OPTIONS, GraphQL queries and git's fetch")
     .option("--allow <rule>", 'add it only to these requests: "METHODS PATH", such as "POST /v1/messages" or "GET /repos/acme/**" (repeat for more)', collect)
     .option("--deny <rule>", 'never add it to these requests, such as "DELETE /**" (repeat for more)', collect)
+    .option("--per-minute <n>", "the most requests one sandbox may send with it in a minute", capOption("--per-minute"))
+    .option("--per-day <n>", "the most requests one sandbox may send with it in 24 hours", capOption("--per-day"))
     .addHelpText(
       "after",
       `
@@ -125,12 +174,13 @@ Limit what a protected secret may be used for (change it later with fibre secret
   fibre secret set GITHUB_TOKEN --read-only                           clone, fetch, gh pr list: yes. push, merge: refused
   fibre secret set ANTHROPIC_API_KEY --allow "POST /v1/messages"      the model, and nothing else on the account
   fibre secret set STRIPE_KEY --host api.stripe.com --deny "DELETE /**"
+  fibre secret set OPENAI_API_KEY --per-minute 60 --per-day 5000      a runaway agent meets a ceiling
 `,
     )
-    .action(async (name: string, o: { host?: string[]; header?: string[]; direct?: boolean; readOnly?: boolean; allow?: string[]; deny?: string[] }) => {
+    .action(async (name: string, o: { host?: string[]; header?: string[]; direct?: boolean; readOnly?: boolean; allow?: string[]; deny?: string[]; perMinute?: number; perDay?: number }) => {
       if (o.direct && (o.host?.length || o.header?.length)) throw new CliError("--direct puts the value in the sandbox: leave out --host and --header with it.", EXIT.usage);
-      if (o.direct && (o.readOnly || o.allow?.length || o.deny?.length)) {
-        throw new CliError("--direct puts the value in the sandbox, where Fibre does not see its requests: --read-only, --allow and --deny are for protected secrets.", EXIT.usage);
+      if (o.direct && (o.readOnly || o.allow?.length || o.deny?.length || o.perMinute || o.perDay)) {
+        throw new CliError("--direct puts the value in the sandbox, where Fibre does not see its requests: --read-only, --allow, --deny and the caps are for protected secrets.", EXIT.usage);
       }
       let value: string;
       if (process.stdin.isTTY) value = await readHidden(`Value for ${name}: `);
@@ -143,6 +193,8 @@ Limit what a protected secret may be used for (change it later with fibre secret
       if (o.readOnly) body.read_only = true;
       if (o.allow?.length) body.allow = o.allow;
       if (o.deny?.length) body.deny = o.deny;
+      if (o.perMinute) body.per_minute = o.perMinute;
+      if (o.perDay) body.per_day = o.perDay;
       let s: SecretInfo;
       try {
         s = await client(g()).json<SecretInfo>("POST", "/v1/secrets", { body });
@@ -234,6 +286,9 @@ Examples:
     .option("--deny <rule>", 'add a rule: requests the key is never added to, such as "DELETE /**" (repeat for more)', collect)
     .option("--remove <rule>", "take one rule off, as fibre secret list --json shows it (repeat for more)", collect)
     .option("--any-request", "take every rule off: the key is added to any request to its hosts")
+    .option("--per-minute <n>", "the most requests one sandbox may send with it in a minute", capOption("--per-minute"))
+    .option("--per-day <n>", "the most requests one sandbox may send with it in 24 hours", capOption("--per-day"))
+    .option("--no-cap", "take both caps off")
     .option("--host <host>", "replace the hosts it may be sent to (repeat for more)", collect)
     .option("--header <name>", "replace the headers of its own it is added in (repeat for more)", collect)
     .addHelpText(
@@ -248,12 +303,16 @@ Examples:
   fibre secret update GITHUB_TOKEN --allow "POST /repos/acme/app/issues"     read-only, and this one write
   fibre secret update STRIPE_KEY --deny "DELETE /**" --deny "POST /v1/refunds"
   fibre secret update STRIPE_KEY --any-request                               back to no rules
+  fibre secret update ANTHROPIC_API_KEY --per-minute 60 --per-day 5000       each sandbox, at most; a 429 past it
+  fibre secret update ANTHROPIC_API_KEY --no-cap
 `,
     )
-    .action(async (name: string, o: { readOnly?: boolean; readWrite?: boolean; allow?: string[]; deny?: string[]; remove?: string[]; anyRequest?: boolean; host?: string[]; header?: string[] }) => {
+    .action(async (name: string, o: { readOnly?: boolean; readWrite?: boolean; allow?: string[]; deny?: string[]; remove?: string[]; anyRequest?: boolean; perMinute?: number; perDay?: number; cap?: boolean; host?: string[]; header?: string[] }) => {
+      const noCap = o.cap === false;
+      if (noCap && (o.perMinute || o.perDay)) throw new CliError("--no-cap takes both caps off: leave out --per-minute and --per-day with it.", EXIT.usage);
       if (o.readOnly && o.readWrite) throw new CliError("--read-only and --read-write cannot go together.", EXIT.usage);
       if (o.anyRequest && (o.readOnly || o.allow?.length || o.deny?.length)) throw new CliError("--any-request takes every rule off: leave out --read-only, --allow and --deny with it.", EXIT.usage);
-      if (!(o.readOnly || o.readWrite || o.allow?.length || o.deny?.length || o.remove?.length || o.anyRequest || o.host?.length || o.header?.length)) {
+      if (!(o.readOnly || o.readWrite || o.allow?.length || o.deny?.length || o.remove?.length || o.anyRequest || o.perMinute || o.perDay || noCap || o.host?.length || o.header?.length)) {
         throw new CliError(`Nothing to change. For example: fibre secret update ${name} --read-only`, EXIT.usage);
       }
       const fibre = client(g());
@@ -272,6 +331,9 @@ Examples:
         if (o.allow?.length || o.remove?.length) body.allow = [...keep(now.allow), ...(o.allow ?? []).map(tidy)];
         if (o.deny?.length || o.remove?.length) body.deny = [...keep(now.deny), ...(o.deny ?? []).map(tidy)];
       }
+      if (o.perMinute) body.per_minute = o.perMinute;
+      if (o.perDay) body.per_day = o.perDay;
+      if (noCap) Object.assign(body, { per_minute: null, per_day: null });
       if (o.host?.length) body.hosts = o.host;
       if (o.header?.length) body.headers = o.header;
       const s = await fibre.json<SecretInfo>("PATCH", path, { body });
@@ -327,6 +389,66 @@ Examples:
         ]),
       );
     });
+
+  secret
+    .command("log")
+    .description("The requests a sandbox's protected secrets were used for, and the ones Fibre refused: what the agent did with your keys")
+    .argument("<sandbox>", SANDBOX_ARG)
+    .argument("[name]", "only this secret's requests")
+    .option("--refused", "only the requests Fibre answered itself: outside a secret's rules, past its cap, or with the key where it is not added")
+    .option("--since <when>", "only requests after this: how far back (10m, 2h, 3d) or a time (2026-12-30T09:00:00Z)")
+    .option("-n, --lines <n>", "how many of the newest to show (100; at most 1000)", (v) => parseInt(v, 10))
+    .option("-f, --follow", "keep showing new requests as they are made")
+    .addHelpText(
+      "after",
+      `
+Each line is one request that carried a protected secret: when, the secret, the method, host and path, and the service's
+answer. Never a header, a body, a query string or a value. Kept 30 days.
+
+Examples:
+  fibre secret log my-app                          the last 100 requests
+  fibre secret log my-app GITHUB_TOKEN --refused   what its rules stopped: each is a rule you could add
+  fibre secret log my-app --since 1h -f            the last hour, then live
+`,
+    )
+    .action(async (nameOrId: string, name: string | undefined, o: { refused?: boolean; since?: string; lines?: number; follow?: boolean }) => {
+      if (o.lines !== undefined && !(o.lines >= 1 && o.lines <= 1000)) throw new CliError("--lines takes a number from 1 to 1000.", EXIT.usage);
+      const fibre = client(g());
+      const id = await sandboxId(fibre, nameOrId);
+      const page = async (since?: string) => {
+        const q = new URLSearchParams({ limit: String(o.lines ?? 100) });
+        if (name) q.set("name", name);
+        if (o.refused) q.set("refused", "1");
+        if (since) q.set("since", since);
+        const r = await fibre.json<{ requests: LogEntry[]; has_more: boolean }>("GET", `/v1/sandboxes/${id}/secrets/log?${q}`);
+        return { ...r, requests: r.requests.reverse() }; // oldest first, the newest at the bottom
+      };
+      const first = await page(o.since ? sinceTime(o.since) : undefined);
+      if (g().json && !o.follow) return printJson(first.requests);
+      const show = (list: LogEntry[]) => (g().json ? list.forEach((e) => process.stdout.write(JSON.stringify(e) + "\n")) : list.forEach((e) => process.stdout.write(logRow(e).join("  ") + "\n")));
+      if (!first.requests.length && !o.follow) {
+        return void process.stdout.write(
+          o.refused ? `Nothing refused${name ? ` for ${name}` : ""} in ${nameOrId}.\n` : `No requests with ${name ?? "a protected secret"} from ${nameOrId} yet. A request shows here when code in the sandbox sends the secret to its host.\n`,
+        );
+      }
+      if (g().json) show(first.requests);
+      else if (first.requests.length) printTable(["TIME", "SECRET", "REQUEST", "ANSWER"], first.requests.map((e) => logRow(e)));
+      if (first.has_more && !g().json) process.stdout.write(dim(`Older requests are not shown: -n for more, --since for a window.`) + "\n");
+      if (!o.follow) return;
+      // live: ask again for what came after the last line shown; a line is shown once
+      const key = (e: LogEntry) => `${e.at}|${e.secret}|${e.method}|${e.host}${e.path}|${e.status}`;
+      const seen = new Set(first.requests.map(key));
+      let last = first.requests.at(-1)?.at ?? new Date(Date.now() - 2000).toISOString();
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 2000));
+        const more = (await page(new Date(new Date(last).getTime() - 1000).toISOString())).requests.filter((e) => !seen.has(key(e)));
+        for (const e of more) seen.add(key(e));
+        if (more.length) last = more.at(-1)!.at;
+        show(more);
+      }
+    });
+
+  registerCheck(secret, g);
 
   secret
     .command("block")
