@@ -39,6 +39,7 @@ fibre delete "$SBX"
 | `fibre commands`, `logs`, `kill` | background commands |
 | `fibre url`, `browser`, `desktop` | the public address, the browser's links, the desktop link |
 | `fibre snapshot create <name> --from <id>` | save a sandbox's whole state with its memory; `fibre create --snapshot <name>` starts new sandboxes from it |
-| `fibre secret set NAME` (value from a pipe or a hidden prompt), `list`, `delete` | stored secrets; `fibre exec <id> --secret NAME -- …` gives one to that command only, `fibre create --secret NAME` to every command |
+| `fibre secret set NAME` (value from a pipe or a hidden prompt; `--host` where a key is sent, `--direct` for a value in the sandbox), `import .env`, `list`, `delete` | stored secrets, protected by default (the sandbox holds a stand-in); `fibre create --secret NAME` gives one to a sandbox, `fibre exec <id> --secret NAME -- …` to that command only; `--secret VAR=NAME` under another variable, `--secret-file /path=NAME` as a file |
+| `fibre secret show <sandbox>`, `block <sandbox> NAME`, `unblock <sandbox> NAME` | what a sandbox has and how it used each secret; take one away from a sandbox at once |
 
 Docs: https://docs.fibre.dev/sdks/cli

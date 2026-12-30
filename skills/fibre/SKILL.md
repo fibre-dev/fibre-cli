@@ -51,6 +51,11 @@ If none of these is set up, tell the user: install the CLI (`curl -fsSL https://
 - A command's exit code is the truth: report a failure as a failure, with the part of the output that explains it.
 - A command that needs an API key or a password gets it **by name** from the user's stored secrets (`secrets` on the
   command, `--secret NAME` in the CLI); never paste a secret's value into a command, a file or an answer.
+- A stored API key is **protected**: its variable in the sandbox holds a stand-in, and Fibre puts the real key on
+  requests to the key's own service. Use the variable as usual, in a request header (`Authorization`, `x-api-key`);
+  do not print it, change it or put it in a URL. An answer that starts with `fibre:` says what to change. To store
+  one, ask the user to run `fibre secret set NAME` (`--host api.example.com` for a key Fibre does not know by name,
+  `--direct` for a database password or an SSH key); `fibre secret show <sandbox>` lists what a sandbox has.
 - Don't print API keys or browser `cdp_url` links in answers; anyone who has them gets access.
 - A sandbox that went to sleep needs nothing: the next command wakes it.
 
