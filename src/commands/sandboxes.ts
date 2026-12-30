@@ -18,13 +18,31 @@ export function withCreateOptions(cmd: Command): Command {
     .option("--snapshot <name>", "start from this snapshot, already running where it was")
     .option("--label <key=value>", "a label to find it again (repeat for more)", collect)
     .option("--env <KEY=VALUE>", "an environment variable for every command (repeat for more)", collect)
-    .option("--secret <NAME>", "a stored secret every command in it gets as an environment variable (repeat for more; to give it to one command only, use fibre exec --secret)", collect)
+    .option("--secret <NAME>", "a stored secret every command in it gets as a variable of that name, or VAR=NAME to give it under another variable's name (repeat for more; for one command only, use fibre exec --secret)", collect)
+    .option("--secret-file <PATH=NAME>", "a stored secret as a file at this absolute path, readable by the sandbox's user alone: an SSH key, a .npmrc (repeat for more)", collect)
     .option("--lifetime <duration>", "delete it automatically after this long, such as 2h or 30d (left out, it is kept until you delete it)")
     .option("--idle-timeout <duration>", "quiet time before it sleeps, such as 2m (5m if left out; 0 never sleeps)")
     .option("--port <port>", "the port its public URL serves", (v) => Number(v))
     .option("--allow <hosts>", "the only hosts it may reach, comma-separated (such as pypi.org,*.github.com)", list)
     .option("--no-network", "no network access at all")
     .option("--process-ready", "count it as ready as soon as it runs (for your own image that serves nothing)");
+}
+
+/** `--secret NAME`, `--secret VAR=NAME` and `--secret-file /path=NAME` as the API takes them. */
+export function secretBindings(secrets: string[] | undefined, files: string[] | undefined): (string | { secret: string; env?: string; file?: string })[] | undefined {
+  const out: (string | { secret: string; env?: string; file?: string })[] = [];
+  for (const s of secrets ?? []) {
+    const eq = s.indexOf("=");
+    if (eq < 0) out.push(s);
+    else if (eq === 0 || eq === s.length - 1) throw new CliError(`--secret ${s}: write NAME, or VAR=NAME to give the secret NAME as the variable VAR.`, EXIT.usage);
+    else out.push({ secret: s.slice(eq + 1), env: s.slice(0, eq) });
+  }
+  for (const f of files ?? []) {
+    const eq = f.lastIndexOf("=");
+    if (eq <= 0 || eq === f.length - 1 || !f.startsWith("/")) throw new CliError(`--secret-file ${f}: write /absolute/path=NAME, such as /home/user/.ssh/id_ed25519=DEPLOY_KEY.`, EXIT.usage);
+    out.push({ secret: f.slice(eq + 1), file: f.slice(0, eq) });
+  }
+  return out.length ? out : undefined;
 }
 
 export function createOptionsFrom(o: any): SandboxCreateOptions {
@@ -37,7 +55,7 @@ export function createOptionsFrom(o: any): SandboxCreateOptions {
     snapshot: o.snapshot,
     labels: pairs(o.label, "--label"),
     env: pairs(o.env, "--env"),
-    secrets: o.secret,
+    secrets: secretBindings(o.secret, o.secretFile),
     lifetime: o.lifetime !== undefined ? seconds(o.lifetime) : undefined,
     idleTimeout: o.idleTimeout !== undefined ? seconds(o.idleTimeout) : undefined,
     exposedPort: o.port,

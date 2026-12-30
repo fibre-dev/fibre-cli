@@ -47,7 +47,8 @@ Examples:
             labels: { ...labels, [NAME_LABEL]: n },
             idle_timeout_sec: d.idle_timeout_sec,
             ...(d.network ? { network: d.network } : {}),
-            ...(Array.isArray(d.secrets) && d.secrets.length ? { secrets: d.secrets } : {}),
+            // as the source has them: under another variable's name or as files where it does
+            ...(Array.isArray(d.secret_bindings) && d.secret_bindings.length ? { secrets: d.secret_bindings } : Array.isArray(d.secrets) && d.secrets.length ? { secrets: d.secrets } : {}),
             ...(Array.isArray(d.public_ports) && d.public_ports.length ? { public_ports: d.public_ports } : {}),
           },
           headers: { "idempotency-key": `fork-${snap.name}-${n}` },

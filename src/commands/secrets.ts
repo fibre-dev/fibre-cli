@@ -2,6 +2,7 @@ import { Command } from "commander";
 import { CliError, EXIT, client, collect, type GlobalOptions } from "../context.js";
 import { SANDBOX_ARG, sandboxId } from "../names.js";
 import { dim, printJson, printTable, relative } from "../output.js";
+import { readFileSync } from "node:fs";
 import { readAll, readHidden } from "./auth.js";
 
 /**
@@ -38,6 +39,23 @@ export function describeSet(s: SecretInfo): string {
     dim(`To keep an API key out of sandboxes, set it again with --host <where it is sent>.`) +
     "\n"
   );
+}
+
+/** The variables of a `.env` file: `KEY=value`, `export KEY=value`, quotes taken off, comments and blank lines skipped. */
+export function parseDotenv(text: string): { name: string; value: string }[] {
+  const out: { name: string; value: string }[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("#")) continue;
+    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) continue;
+    let value = m[2];
+    const quoted = /^(["'])(.*)\1\s*(?:#.*)?$/.exec(value);
+    if (quoted) value = quoted[1] === '"' ? quoted[2].replace(/\\n/g, "\n").replace(/\\(["\\$])/g, "$1") : quoted[2];
+    else value = value.replace(/\s+#.*$/, "").trim();
+    if (value) out.push({ name: m[1], value });
+  }
+  return out;
 }
 
 export function register(program: Command, g: () => GlobalOptions): void {
@@ -92,6 +110,69 @@ Examples:
         throw e;
       }
       g().json ? printJson(s) : process.stdout.write(describeSet(s));
+    });
+
+  secret
+    .command("import")
+    .description("Store every variable of a .env file as a secret, each under its own name (values are read from the file, never shown)")
+    .argument("<file>", "the .env file, such as .env or .env.production")
+    .option("--host <host>", "where the keys Fibre does not know by name may be sent (repeat for more): they stay out of the sandbox", collect)
+    .option("--direct", "store the names Fibre does not know as direct secrets: their values inside the sandbox (database URLs, passwords)")
+    .addHelpText(
+      "after",
+      `
+Well-known keys (ANTHROPIC_API_KEY, OPENAI_API_KEY, GITHUB_TOKEN …) are protected and go to their own service only.
+For the rest of the file, say once how they are kept: --host for API keys of one service, or --direct.
+
+Examples:
+  fibre secret import .env --direct                      model keys protected, everything else as it is in the file
+  fibre secret import .env.stripe --host api.stripe.com  every other key goes to Stripe's API only
+  fibre create --secret OPENAI_API_KEY --secret DATABASE_URL     then give a sandbox the ones it needs
+`,
+    )
+    .action(async (file: string, o: { host?: string[]; direct?: boolean }) => {
+      if (o.direct && o.host?.length) throw new CliError("--direct and --host are two ways to keep the names Fibre does not know: use one.", EXIT.usage);
+      let vars: { name: string; value: string }[];
+      try {
+        vars = parseDotenv(readFileSync(file, "utf8"));
+      } catch (e: any) {
+        throw new CliError(`Cannot read ${file}: ${e.code === "ENOENT" ? "no such file" : e.message}`, EXIT.usage);
+      }
+      if (!vars.length) throw new CliError(`${file} has no KEY=value lines: nothing was stored.`, EXIT.usage);
+      const fibre = client(g());
+      const done: SecretInfo[] = [];
+      const untold: string[] = [];
+      const refused: { name: string; why: string }[] = [];
+      for (const v of vars) {
+        const upper = v.name.toUpperCase();
+        const set = (extra: Record<string, unknown>) => fibre.json<SecretInfo>("POST", "/v1/secrets", { body: { name: upper, value: v.value, ...extra } });
+        try {
+          // as its name says first: a well-known key keeps its own service
+          done.push(await set({}));
+        } catch (e: any) {
+          if (e?.code !== "secret_hosts_required") {
+            refused.push({ name: upper, why: e?.message ?? String(e) });
+            continue;
+          }
+          if (o.direct) done.push(await set({ direct: true }));
+          else if (o.host?.length) done.push(await set({ hosts: o.host }));
+          else untold.push(upper);
+        }
+      }
+      if (g().json) printJson({ stored: done, needs_host_or_direct: untold, refused });
+      else {
+        if (done.length) printTable(["NAME", "KEPT", "GOES TO"], done.map((s) => [s.name, s.mode === "protected" ? "protected" : "direct", s.mode === "protected" ? goesTo(s) : "in the sandbox"]));
+        for (const r of refused) process.stderr.write(`${r.name}: ${r.why}\n`);
+        if (untold.length) {
+          process.stderr.write(
+            `\nNot stored yet: ${untold.join(", ")}. Say how to keep them and run it again:\n` +
+              `  fibre secret import ${file} --host api.example.com   API keys of one service: they stay out of the sandbox\n` +
+              `  fibre secret import ${file} --direct                 database URLs, passwords: their values inside the sandbox\n`,
+          );
+        } else if (done.length) process.stdout.write(`\n${done.length} stored. Give a sandbox the ones it needs: fibre create --secret NAME\n`);
+      }
+      // what was said above is the message: only the exit code is left to set
+      if (untold.length || refused.length) process.exitCode = EXIT.usage;
     });
 
   secret

@@ -337,6 +337,35 @@ await test("direct secrets: set from a pipe, listed by name, given to one comman
   assert.equal(fibre(["secret", "delete", name, "--json"]).json.error.code, "secret_not_found");
 });
 
+await test("secrets under another variable's name and as a file; a .env file imported", () => {
+  const stamp = Date.now();
+  const db = `CLI_E2E_DB_${stamp}`, key = `CLI_E2E_KEY_${stamp}`, api = `CLI_E2E_API_${stamp}`;
+  const dbValue = `postgres://u:p${stamp}@db/x`, keyValue = `-----BEGIN KEY-----\nk${stamp}\n-----END KEY-----`, apiValue = `pv${stamp}abcdefghijkl`;
+  // a .env file: a quoted value, an export, a comment; the names Fibre does not know need to be told how they are kept
+  const envFile = join(work, ".env.e2e");
+  writeFileSync(envFile, `# test\n${db}="${dbValue}"\nexport ${api}=${apiValue}  # a key\n\n`);
+  const untold = fibre(["secret", "import", envFile, "--json"]);
+  assert.equal(untold.code, 2, untold.stdout);
+  assert.deepEqual(untold.json.needs_host_or_direct.sort(), [api, db].sort());
+  const imported = fibre(["secret", "import", envFile, "--direct"]);
+  assert.equal(imported.code, 0, imported.stderr);
+  assert.ok(!imported.stdout.includes(dbValue) && !imported.stdout.includes(apiValue), "values are never printed");
+  assert.equal(fibre(["secret", "set", key, "--direct"], { input: keyValue }).code, 0);
+  assert.equal(fibre(["create", "--secret", `=${db}`]).code, 2);
+  assert.equal(fibre(["create", "--secret-file", `relative=${key}`]).code, 2);
+  const made = fibre(["create", "--secret", `DATABASE_URL=${db}`, "--secret-file", `/home/user/.ssh/e2e_key=${key}`, "--label", `run=${RUN}`, "--lifetime", "10m", "--json"]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.json.id;
+  cleanup.sandboxes.add(id);
+  assert.deepEqual(made.json.secrets.sort(), [db, key].sort());
+  assert.equal(fibre(["exec", id, "--", "sh", "-c", `echo "$DATABASE_URL"; printenv ${db} || echo "not under its own name"`]).stdout, `${dbValue}\nnot under its own name\n`);
+  // the file holds the value as it was set, readable by the sandbox's user alone
+  assert.equal(fibre(["exec", id, "--", "sh", "-c", "cat /home/user/.ssh/e2e_key; stat -c %a /home/user/.ssh/e2e_key"]).stdout, `${keyValue}600\n`);
+  assert.equal(fibre(["delete", id]).code, 0);
+  cleanup.sandboxes.delete(id);
+  for (const n of [db, key, api]) assert.equal(fibre(["secret", "delete", n]).code, 0);
+});
+
 await test("protected secrets: the sandbox holds a stand-in, the service gets the value; block and unblock; where it may go", () => {
   const name = `CLI_E2E_P_${Date.now()}`;
   const value = `pv${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
