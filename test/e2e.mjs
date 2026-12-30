@@ -538,6 +538,47 @@ await test("checkpoints and rewind: a save point, damage, back in place; the rew
   cleanup.sandboxes.delete(id);
 });
 
+await test("parallel tries: one task in three copies at once, each with its own change; keep one and the sandbox becomes it; undone by a rewind", () => {
+  const name = `tries-${RUN}`;
+  const made = fibre(["create", "--name", name, "--label", `run=${RUN}`, "--lifetime", "20m", "--json"]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.json.id;
+  cleanup.sandboxes.add(id);
+  const sh = (box, cmd) => fibre(["exec", box, "--", "sh", "-c", cmd]).stdout.trim();
+  sh(id, "mkdir -p /work/project && cd /work/project && git init -q . && git config user.email t@example.com && git config user.name t && echo original > app.txt && git add . && git commit -q -m first");
+  const url = fibre(["url", id]).stdout.trim();
+  // a script in place of the agent: it says what it does and changes the project in its own way
+  const standIn = { FIBRE_PROMPT_STAND_IN: 'echo "working on: $1"; echo "made by $(cat /proc/sys/kernel/random/uuid | cut -c1-8)" >> app.txt; echo finished' };
+  assert.equal(fibre(["prompt", id, "--tries", "9", "x"], { env: standIn }).code, 2);
+  const run = fibre(["prompt", id, "--tries", "3", "make it better"], { env: standIn, timeout: 600 });
+  assert.equal(run.code, 0, run.stdout + run.stderr);
+  for (const n of [1, 2, 3]) assert.match(run.stdout, new RegExp(`\\[${n}\\] working on: make it better[\\s\\S]*\\[${n}\\] finished`));
+  assert.match(run.stdout, /TRY\s+RESULT\s+TIME\s+COST\s+CHANGED\s+LOOK/);
+  assert.equal((run.stdout.match(/^[123]\s+done\s+\d+s\s+-\s+1 file, \+1 −0\s+https:\/\//gm) ?? []).length, 3, run.stdout);
+  assert.match(run.stderr, new RegExp(`3 copies of ${id}, each where it is now`));
+  const tries = fibre(["tries", id, "--json"]).json;
+  for (const t of tries) cleanup.sandboxes.add(t.id);
+  assert.deepEqual(tries.map((t) => [t.n, t.name]), [[1, `${name}-try-1`], [2, `${name}-try-2`], [3, `${name}-try-3`]]);
+  const changes = tries.map((t) => sh(t.id, "tail -1 /work/project/app.txt"));
+  assert.ok(changes.every((c) => /^made by /.test(c)) && new Set(changes).size === 3, JSON.stringify(changes));
+  assert.equal(sh(id, "cat /work/project/app.txt"), "original");
+  assert.match(fibre(["prompt", id, "--tries", "2", "again"], { env: standIn }).stderr, /still has 3 tries from before/);
+  assert.equal(fibre(["keep", id, "7"]).code, 2);
+  // keep the second: the sandbox holds its change, at its own address; the tries are gone; a rewind undoes it
+  const kept = fibre(["keep", id, "2", "--json"]);
+  assert.equal(kept.code, 0, kept.stdout + kept.stderr);
+  assert.deepEqual([kept.json.kept, kept.json.deleted_tries], [2, 3]);
+  for (const t of tries) cleanup.sandboxes.delete(t.id);
+  assert.equal(sh(id, "tail -1 /work/project/app.txt"), changes[1]);
+  assert.equal(fibre(["url", id]).stdout.trim(), url);
+  assert.deepEqual(fibre(["tries", id, "--json"]).json, []);
+  assert.equal(fibre(["rewind", id, kept.json.undo, "-y"]).code, 0);
+  assert.equal(sh(id, "cat /work/project/app.txt"), "original");
+  for (const s of fibre(["snapshot", "list", "--json"]).json.filter((x) => x.name.startsWith(`${name}-tries-`))) fibre(["snapshot", "delete", s.name]);
+  assert.equal(fibre(["delete", id]).code, 0);
+  cleanup.sandboxes.delete(id);
+});
+
 await test("delete", () => {
   assert.equal(fibre(["delete", SBX]).code, 0);
   cleanup.sandboxes.delete(SBX);

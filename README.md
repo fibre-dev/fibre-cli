@@ -80,6 +80,7 @@ fibre open web
 | `fibre url`, `open`, `browser`, `desktop` | The sandbox's public address, its browser's links, its desktop's link |
 | `fibre url <sandbox> <port>` | Publish another port at its own address (`--close` takes it down) |
 | `fibre checkpoint`, `checkpoints`, `rewind` | Save a sandbox as it is (files, memory, running programs) and go back to it in place. `fibre prompt` takes a checkpoint before every turn, so `fibre rewind my-app` undoes whatever an agent did, shell commands included |
+| `fibre prompt <sandbox> --tries 3 "…"`, `fibre tries`, `fibre keep <sandbox> <n>` | One task given to several copies of the sandbox at once, each starting where it is now and each with its own address; keep one and your sandbox becomes what it made, in place |
 | `fibre snapshot create`, `list`, `delete` | Save a sandbox's whole state with its memory, and start new sandboxes from it |
 | `fibre secret set`, `import`, `list`, `delete` | Store API keys as protected secrets: the sandbox holds a stand-in, and the real key is added only on requests to the service it belongs to. `--secret NAME` on `exec` gives one to that command, on `create` to every command in the sandbox |
 | `fibre secret update` | Limit what a key may be used for, without giving its value again: `--read-only` (clone, fetch and `gh pr list` work; push and merge are refused), `--allow "POST /v1/messages"`, `--deny "DELETE /**"`; `--per-minute` and `--per-day` cap how often each sandbox uses it |

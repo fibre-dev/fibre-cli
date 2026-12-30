@@ -4,6 +4,7 @@ import { SANDBOX_ARG, sandboxId } from "../names.js";
 import { bold, dim } from "../output.js";
 import { startAndStream, startCommand } from "../stream.js";
 import { checkpointBeforeTurn } from "./checkpoints.js";
+import { MAX_TRIES, runTries } from "./tries.js";
 
 /**
  * `fibre prompt`: give a coding agent in a sandbox a task and watch its steps. Claude Code (or Codex) runs as the
@@ -23,6 +24,8 @@ if [ -z "$d" ]; then
 fi
 mkdir -p "$d" && cd "$d"
 case "$FIBRE_PROMPT_AGENT" in
+  stand-in)
+    exec sh -c "$FIBRE_PROMPT_STAND_IN" fibre-stand-in "$task" < /dev/null ;;
   codex)
     if [ -z "$FIBRE_PROMPT_NEW" ] && [ -n "$(ls -A "$HOME/.codex/sessions" 2>/dev/null)" ]; then
       exec codex exec --json --dangerously-bypass-approvals-and-sandbox --skip-git-repo-check \${FIBRE_PROMPT_MODEL:+-m "$FIBRE_PROMPT_MODEL"} resume --last "$task" < /dev/null
@@ -103,6 +106,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .option("-d, --detach", "start it in the background and print its command ID (follow it with `fibre logs`)")
     .option("--raw", "print the agent's own JSON events instead of its steps")
     .option("--no-checkpoint", "do not take a checkpoint of the sandbox before this turn")
+    .option("--tries <n>", `give the task to this many copies of the sandbox at once (2 to ${MAX_TRIES}), each where it is now; then keep one with fibre keep`)
     .addHelpText(
       "after",
       `
@@ -117,6 +121,10 @@ Examples:
   fibre prompt my-app --secret ANTHROPIC_API_KEY "upgrade the dependencies"
   fibre prompt my-app --agent codex --secret CODEX_API_KEY "fix the lint errors"
 
+Not sure which way is best? Try several at once, each in a copy of the sandbox with its own address:
+  fibre prompt my-app --tries 3 "make the checkout page load faster"
+  fibre keep my-app 2                                    my-app becomes what try 2 made; the tries are deleted
+
 Before each turn Fibre takes a checkpoint of the sandbox (files, memory, running programs). Not what you wanted?
   fibre rewind my-app                                    the sandbox is back where it was before the turn`,
     )
@@ -126,10 +134,13 @@ Before each turn Fibre takes a checkpoint of the sandbox (files, memory, running
       const fibre = client(g());
       const id = await sandboxId(fibre, nameOrId);
       const agent = o.agent as Agent;
+      // FIBRE_PROMPT_STAND_IN: a script run in place of the agent (this CLI's tests; an agent of your own)
+      const standIn = process.env.FIBRE_PROMPT_STAND_IN;
       const body = {
         command: ["sh", "-c", SCRIPT, "fibre-prompt", task],
         env: {
-          FIBRE_PROMPT_AGENT: agent,
+          FIBRE_PROMPT_AGENT: standIn ? "stand-in" : agent,
+          ...(standIn ? { FIBRE_PROMPT_STAND_IN: standIn } : {}),
           ...(o.dir ? { FIBRE_PROMPT_DIR: o.dir } : {}),
           ...(o.new ? { FIBRE_PROMPT_NEW: "1" } : {}),
           ...(o.model ? { FIBRE_PROMPT_MODEL: o.model } : {}),
@@ -142,6 +153,29 @@ Before each turn Fibre takes a checkpoint of the sandbox (files, memory, running
         if (!g().json && !o.raw) {
           process.stderr.write(dim(cp.name ? `checkpoint ${cp.name} · undo this turn with: fibre rewind ${nameOrId}` : `no checkpoint for this turn (${cp.why})`) + "\n");
         }
+      }
+      if (o.tries !== undefined) {
+        const count = Number(o.tries);
+        if (!Number.isInteger(count) || count < 2 || count > MAX_TRIES) throw new CliError(`--tries is a number from 2 to ${MAX_TRIES}`, EXIT.usage);
+        process.exitCode = await runTries(fibre, g(), {
+          nameOrId,
+          sourceId: id,
+          count,
+          body,
+          dir: o.dir,
+          detach: !!o.detach,
+          raw: !!(o.raw || g().json) && !!o.raw,
+          onLine: (line, out, state) => {
+            let e: any;
+            try {
+              e = JSON.parse(line);
+            } catch {
+              return out(line + "\n");
+            }
+            (agent === "codex" ? codexEvent : claudeEvent)(e, out, state);
+          },
+        });
+        return;
       }
       if (o.detach) {
         const started = await startCommand(fibre, id, body);
