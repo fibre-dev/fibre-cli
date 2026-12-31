@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
+import { sendFeedback } from "./feedback.js";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
@@ -448,6 +449,24 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
     async (a, fibre) => {
       const r = await copyOut(fibre, a.sandbox_id, a.sandbox_path, local(root, a.local_path));
       return json({ local_path: relative(root, r.path) || ".", bytes: r.bytes });
+    },
+  );
+
+  tool(
+    "send_feedback",
+    {
+      title: "Send feedback to Fibre",
+      description:
+        "Tell the Fibre team about something that went wrong, surprised you, or is missing: an error the docs do not explain, a call that behaved unexpectedly, a feature you needed. Say what you did, what happened and what you expected. The team reads every message. Do not include secrets or personal data.",
+      inputSchema: z.object({
+        message: z.string().min(1).max(4000).describe("What happened, what you expected, or what you would like"),
+        sandbox_id: id.optional().describe("The sandbox it is about, if one"),
+      }),
+      annotations: { readOnlyHint: false, openWorldHint: true },
+    },
+    async (a, fibre) => {
+      const r = await sendFeedback(fibre, a.message, "mcp", a.sandbox_id);
+      return json({ id: r.id, received_at: r.received_at }, `Thank you: the Fibre team received it (${r.id}).`);
     },
   );
 

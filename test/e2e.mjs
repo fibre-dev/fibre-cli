@@ -857,6 +857,18 @@ await test("wait-port: until a late server listens, and a timeout; fork --env: t
   cleanup.snapshots.delete(f.json.snapshot);
 });
 
+await test("feedback: a message, piped, about a sandbox; empty refused", () => {
+  const a = fibre(["feedback", `the cli test says hello (${RUN})`]);
+  assert.equal(a.code, 0, a.stderr);
+  assert.match(a.stdout, /Thank you: the Fibre team received it\. \([0-9a-f-]{36}\)/);
+  const piped = fibre(["feedback", "--json"], { input: `piped from the cli test (${RUN})` });
+  assert.match(piped.json.id, /^[0-9a-f-]{36}$/);
+  const about = fibre(["feedback", "--sandbox", SBX, "--json", "about this sandbox"]);
+  assert.equal(about.code, 0, about.stderr);
+  assert.equal(fibre(["feedback"], { input: "" }).code, 2);
+  assert.equal(fibre(["feedback", "x".repeat(4001)]).code, 2);
+});
+
 await test("delete", () => {
   assert.equal(fibre(["delete", SBX]).code, 0);
   cleanup.sandboxes.delete(SBX);

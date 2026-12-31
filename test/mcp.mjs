@@ -23,7 +23,7 @@ const cleanup = { sandboxes: new Set(), snapshots: new Set() };
 
 const TOOLS = [
   "create_sandbox", "list_sandboxes", "get_sandbox", "delete_sandbox", "run_command", "get_command", "kill_command",
-  "write_file", "read_file", "list_files", "get_url", "create_snapshot", "upload", "download",
+  "write_file", "read_file", "list_files", "get_url", "create_snapshot", "upload", "download", "send_feedback",
 ];
 
 /** Start `fibre mcp` as an agent would, in `cwd`, and connect to it. */
@@ -237,7 +237,8 @@ await test("API errors and bad arguments come back as tool errors the model can 
 
 await test("secrets: by name on run_command and create_sandbox", async () => {
   const name = `MCP_E2E_${Date.now()}`;
-  const set = fibre(["secret", "set", name], { input: "mcp-value" });
+  // a direct secret: the value itself reaches the command (a protected one would be a stand-in)
+  const set = fibre(["secret", "set", name, "--direct"], { input: "mcp-value" });
   assert.equal(set.code, 0, set.stderr);
   try {
     const none = await call(agent.client, "run_command", { sandbox_id: SBX, command: `printenv ${name} || echo absent` });
@@ -257,6 +258,15 @@ await test("secrets: by name on run_command and create_sandbox", async () => {
   } finally {
     fibre(["secret", "delete", name]);
   }
+});
+
+await test("send_feedback: an agent tells the team, and gets the receipt", async () => {
+  const r = await call(agent.client, "send_feedback", { message: `the mcp test says hello (${RUN})` });
+  assert.equal(r.isError, false, r.text);
+  assert.match(r.data.id, /^[0-9a-f-]{36}$/);
+  assert.match(r.text, /Thank you: the Fibre team received it/);
+  const empty = await call(agent.client, "send_feedback", { message: "" });
+  assert.equal(empty.isError, true);
 });
 
 await test("task 7: delete the sandbox", async () => {

@@ -98,6 +98,7 @@ fibre share web --note "for Sam"
 | `fibre secret show`, `block`, `unblock` | See how a sandbox uses its secrets, and take one away from a single sandbox |
 | `fibre key create`, `list`, `revoke` | API keys, including keys that work on one sandbox only |
 | `fibre usage` | What you have spent, and how close you are to your plan's limits |
+| `fibre feedback "…"` | Tell the Fibre team what went wrong, surprised you, or what you would like; a person reads every message |
 
 Run `fibre <command> --help` for every option.
 

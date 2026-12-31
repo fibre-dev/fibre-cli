@@ -53,5 +53,6 @@ fibre delete "$SBX"
 | `fibre secret check <sandbox>` (`--json`) | from inside the sandbox: each secret's stand-in is in place, a request reaches its host with the key, the sandbox's tools trust the certificate; exits 1 with what to change |
 | `fibre secret update NAME --per-minute N --per-day N` (`--no-cap`) | the most requests one sandbox may send with the key; past it a 429 with `retry-after` |
 | `fibre secret show <sandbox>`, `block <sandbox> NAME`, `unblock <sandbox> NAME` | what a sandbox has and how it used each secret; take one away from a sandbox at once |
+| `fibre feedback "what happened, what you expected"` (`--sandbox <id>`; or the MCP tool `send_feedback`) | tell the Fibre team about an error the docs do not explain or a missing feature; never include secrets |
 
 Docs: https://docs.fibre.dev/sdks/cli
