@@ -80,6 +80,7 @@ fibre share web --note "for Sam"
 | `fibre port-forward <sandbox> <ports...>` | Open its ports on your computer's `localhost` |
 | `fibre ssh-key add`, `list`, `remove` | Your SSH keys, for `ssh` without this CLI |
 | `fibre cp <from> <to>` | Copy files and folders; write the sandbox side as `<sandbox>:/path` |
+| `fibre wait-port <sandbox> <port>` | Wait until a program in the sandbox listens on a port, before you use it |
 | `fibre commands`, `logs`, `kill` | List background commands, read or follow their output, stop them |
 | `fibre url`, `open`, `browser`, `desktop` | The sandbox's public address, its browser's links, its desktop's link |
 | `fibre url <sandbox> <port>` | Publish another port at its own address (`--close` takes it down) |

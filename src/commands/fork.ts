@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { Sandbox } from "@fibre-dev/sdk";
-import { CliError, EXIT, client, type GlobalOptions } from "../context.js";
+import { CliError, EXIT, client, collect, pairs, type GlobalOptions } from "../context.js";
 import { NAME_LABEL, SANDBOX_ARG, checkName, freeName, sandboxId } from "../names.js";
 import { dim, printJson } from "../output.js";
 
@@ -16,13 +16,15 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .argument("<sandbox>", SANDBOX_ARG)
     .argument("[name]", "the copy's name (its name with -copy if left out); with --count, numbered from it")
     .option("--count <n>", "how many copies, 1 to 10", "1")
+    .option("--env <KEY=VALUE>", "a variable for the copies' commands, over the original's (repeat for more); programs already running keep theirs", collect)
     .addHelpText(
       "after",
       `
 Examples:
   fibre fork my-app                  my-app-copy, where my-app is now
   fibre fork my-app try-b            a copy named try-b
-  fibre fork my-app try --count 3    try-1, try-2 and try-3, to try three ideas at once`,
+  fibre fork my-app try --count 3    try-1, try-2 and try-3, to try three ideas at once
+  fibre fork my-app staging --env API_URL=https://staging.example.com`,
     )
     .action(async (nameOrId: string, name: string | undefined, o) => {
       const count = Number(o.count);
@@ -46,6 +48,7 @@ Examples:
             snapshot: snap.name,
             labels: { ...labels, [NAME_LABEL]: n },
             idle_timeout_sec: d.idle_timeout_sec,
+            ...(o.env ? { env_vars: pairs(o.env, "--env") } : {}),
             ...(d.network ? { network: d.network } : {}),
             // as the source has them: under another variable's name or as files where it does
             ...(Array.isArray(d.secret_bindings) && d.secret_bindings.length ? { secrets: d.secret_bindings } : Array.isArray(d.secrets) && d.secrets.length ? { secrets: d.secrets } : {}),

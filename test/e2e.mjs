@@ -824,6 +824,39 @@ await test("fibre.toml: init, then create reads it: settings, the repo's files (
   cleanup.sandboxes.delete(r.id);
 });
 
+await test("wait-port: until a late server listens, and a timeout; fork --env: the copy's commands get the new value", () => {
+  const made = fibre(["create", "--label", `run=${RUN}`, "--lifetime", "20m", "--env", "STAGE=dev", "--env", "KEEP=k", "--json"]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.json.id;
+  cleanup.sandboxes.add(id);
+  assert.equal(fibre(["exec", id, "--detach", "--keep", "--", "sh", "-c", "sleep 4; exec python3 -m http.server 8123"]).code, 0);
+  const t0 = Date.now();
+  const w = fibre(["wait-port", id, "8123", "--timeout", "40s", "--json"]);
+  assert.equal(w.code, 0, w.stderr);
+  assert.deepEqual([w.json.port, w.json.listening], [8123, true]);
+  assert.ok(Date.now() - t0 > 2500, "it waited for the server");
+  assert.equal(fibre(["exec", id, "--", "sh", "-c", "curl -s -o /dev/null -w '%{http_code}' localhost:8123"]).stdout.trim(), "200");
+  const none = fibre(["wait-port", id, "8999", "--timeout", "3s"]);
+  assert.equal(none.code, 1);
+  assert.match(none.stderr, /Nothing listens on port 8999/);
+  assert.equal(fibre(["wait-port", id, "70000"]).code, 2);
+
+  const name = `forkenv-${RUN}`;
+  const f = fibre(["fork", id, name, "--env", "STAGE=staging", "--json"], { timeout: 300 });
+  assert.equal(f.code, 0, f.stderr);
+  const copy = f.json.copies[0].id;
+  cleanup.sandboxes.add(copy);
+  cleanup.snapshots.add(f.json.snapshot);
+  assert.equal(fibre(["exec", copy, "--", "sh", "-c", 'echo "$STAGE $KEEP"']).stdout.trim(), "staging k");
+  assert.equal(fibre(["exec", id, "--", "sh", "-c", 'echo "$STAGE $KEEP"']).stdout.trim(), "dev k");
+  for (const s of [copy, id]) {
+    assert.equal(fibre(["delete", s]).code, 0);
+    cleanup.sandboxes.delete(s);
+  }
+  fibre(["snapshot", "delete", f.json.snapshot]);
+  cleanup.snapshots.delete(f.json.snapshot);
+});
+
 await test("delete", () => {
   assert.equal(fibre(["delete", SBX]).code, 0);
   cleanup.sandboxes.delete(SBX);

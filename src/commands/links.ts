@@ -2,6 +2,7 @@ import { Command } from "commander";
 import { spawn } from "node:child_process";
 import { Sandbox, type Fibre } from "@fibre-dev/sdk";
 import { CliError, EXIT, client, seconds, type GlobalOptions } from "../context.js";
+import { startAndStream } from "../stream.js";
 import { SANDBOX_ARG, sandboxId } from "../names.js";
 import { dim, printFields, printJson, printTable, relative, yellow } from "../output.js";
 
@@ -57,7 +58,36 @@ const portOf = (port: string): number => {
 };
 const privateNote = (name: string) => dim(`${name} is private: this address opens with a link. Make one with: fibre share ${name}`) + "\n";
 
+/** Waits until something listens on a port in the sandbox: the kernel's socket tables, any image (research/dx/60-). */
+const WAIT_PORT = `p=\$(printf '%04X' "\$1"); end=\$(( \$(date +%s) + \$2 ))
+while :; do
+  if grep -Eq "^ *[0-9]+: [0-9A-F]+:\$p [0-9A-F]+:0000 0A" /proc/net/tcp /proc/net/tcp6 2>/dev/null; then exit 0; fi
+  [ "\$(date +%s)" -ge "\$end" ] && exit 124
+  sleep 0.2
+done`;
+
 export function register(program: Command, g: () => GlobalOptions): void {
+  program
+    .command("wait-port")
+    .description("Wait until a program in the sandbox listens on a port (on any address): after starting a server, before using it")
+    .argument("<sandbox>", SANDBOX_ARG)
+    .argument("<port>", "the port, such as 3000")
+    .option("--timeout <duration>", "give up after this long (30s)", "30s")
+    .addHelpText("after", "\nExample:\n  fibre exec my-app --detach --keep -- npm run dev\n  fibre wait-port my-app 5173 && fibre open my-app 5173\n")
+    .action(async (id: string, port: string, o) => {
+      const fibre = client(g());
+      const sid = await sandboxId(fibre, id);
+      const n = portOf(port);
+      const limit = seconds(o.timeout);
+      const t0 = Date.now();
+      const end = await startAndStream(fibre, sid, { command: ["sh", "-c", WAIT_PORT, "fibre-wait-port", String(n), String(limit)] }, { out: () => {}, err: () => {} });
+      const took = ((Date.now() - t0) / 1000).toFixed(1);
+      if (end.exit_code === 124) throw new CliError(`Nothing listens on port ${n} in ${id} after ${o.timeout}`, EXIT.failed, "timeout");
+      if (end.exit_code !== 0) throw new CliError(`Waiting for port ${n} failed (exit ${end.exit_code})`, EXIT.failed);
+      if (g().json) return printJson({ id: sid, port: n, listening: true, seconds: Number(took) });
+      process.stderr.write(dim(`port ${n} of ${id} is listening (${took} s)`) + "\n");
+    });
+
   program
     .command("url")
     .description("Print a sandbox's public HTTPS address; with a port, publish that port at its own address and print it")

@@ -37,6 +37,8 @@ fibre delete "$SBX"
 | `fibre run -- <cmd>` | create options plus `--rm` |
 | `fibre cp <from> <to>` | files and folders; the sandbox side is written `<name or id>:/path` |
 | `fibre commands`, `logs`, `kill` | background commands |
+| `fibre wait-port <name or id> <port>` (`--timeout 30s`, `--json`) | waits until something listens on the port (any address); exit 1 after the timeout |
+| `fibre fork <sandbox> [name] --env K=V` | copies of a running sandbox; `--env` gives the copies' commands new values over the original's |
 | `fibre url`, `browser`, `desktop` | the public address, the browser's links, the desktop link |
 | `fibre update <sandbox> --private` (or `fibre create --private`), `fibre share <sandbox> [port]` (`--expires 1h`, `--note`, `--json`), `--list`, `--revoke <id>`, `fibre update <sandbox> --public` | a private sandbox's addresses answer 401 unless the request carries a share link: the printed address (`?fibre_link=…`, for a browser or a webhook) or the header `x-fibre-link: <token>` (`token` in `--json`); the app never sees the link; a request without one does not wake the sandbox |
 | `fibre init`, `fibre create` (in a folder with `fibre.toml` or `.devcontainer/devcontainer.json`; `--no-config` skips it) | the repository's sandbox as the file says: settings, the repo's files in `/work/<folder>` (git's ignore rules; `.git` included), `[setup] run` once, `[start] run` kept running; `--json` gives `id`, `url`, `files`, `setup.exit_code`, `start.command_id` |
