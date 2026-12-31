@@ -33,7 +33,7 @@ export async function checkpointBeforeTurn(fibre: ReturnType<typeof client>, id:
     const c = await fibre.json<Checkpoint>("POST", `/v1/sandboxes/${id}/checkpoints`, { body: { why: "prompt", note: task.split("\n")[0].slice(0, 80) } });
     return { name: c.name };
   } catch (e: any) {
-    return { name: null, why: e?.code === "conflict" ? "a command is running in it" : e?.code === "snapshots_uploading" ? "the last ones are still being stored" : "it could not be taken just now" };
+    return { name: null, why: e?.code === "conflict" ? "a command you are attached to is running in it; start servers with --keep" : e?.code === "snapshots_uploading" ? "the last ones are still being stored" : "it could not be taken just now" };
   }
 }
 
