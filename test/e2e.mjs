@@ -684,7 +684,7 @@ await test("top and activity: what a sandbox is doing and costing, what happened
   fibre(["exec", id, "--", "sh", "-c", "mkdir -p /work/project"]);
   const turn = fibre(["prompt", id, "--no-checkpoint", "say hi"], { env: { FIBRE_PROMPT_STAND_IN: 'echo "working on: $1"; sleep 2; echo finished' } });
   assert.equal(turn.code, 0, turn.stdout + turn.stderr);
-  assert.match(turn.stderr, new RegExp(`this turn: \\d+s, \\$\\d+\\.\\d+ · ${id} so far: \\$\\d+\\.\\d+`));
+  assert.match(turn.stderr, new RegExp(`this turn: \\d+s, (under )?\\$\\d+\\.\\d+ · ${id} so far: (under )?\\$\\d+\\.\\d+`));
 
   const act = fibre(["activity", id]);
   assert.equal(act.code, 0, act.stderr);
@@ -693,6 +693,66 @@ await test("top and activity: what a sandbox is doing and costing, what happened
   const items = fibre(["activity", id, "--json"]).json;
   assert.ok(items.some((i) => i.kind === "create"), JSON.stringify(items));
   assert.equal(fibre(["activity", id, "--limit", "0"]).code, 2);
+  assert.equal(fibre(["delete", id]).code, 0);
+  cleanup.sandboxes.delete(id);
+});
+
+await test("more agents: each one's events as steps, a missing key, and stop, steer and follow a running turn", () => {
+  const made = fibre(["create", "--label", `run=${RUN}`, "--lifetime", "20m", "--json"]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.json.id;
+  cleanup.sandboxes.add(id);
+  // OpenCode's events as recorded in a sandbox (research/dx/58-), replayed by a stand-in
+  const oc = [
+    { type: "step_start", part: { type: "step-start" } },
+    { type: "tool_use", part: { type: "tool", tool: "shell", state: { status: "completed", input: { command: "ls" }, output: "app.py\n" } } },
+    { type: "step_finish", part: { type: "step-finish", reason: "tool-calls", tokens: { input: 389, output: 16, reasoning: 107 } } },
+    { type: "tool_use", part: { type: "tool", tool: "edit", state: { status: "completed", input: { path: "app.py" } } } },
+    { type: "text", part: { type: "text", text: "Added print(2) to app.py." } },
+    { type: "step_finish", part: { type: "step-finish", reason: "stop", tokens: { input: 512, output: 47, reasoning: 177 } } },
+  ];
+  const replay = (events) => ({ FIBRE_PROMPT_STAND_IN: `printf '%s\\n' ${events.map((e) => `'${JSON.stringify(e)}'`).join(" ")}` });
+  const o = fibre(["prompt", id, "--no-checkpoint", "--agent", "opencode", "add print(2)"], { env: replay(oc) });
+  assert.equal(o.code, 0, o.stdout + o.stderr);
+  assert.match(o.stdout, /▸ shell {2}ls\n▸ edit {2}app\.py\nAdded print\(2\) to app\.py\./);
+  assert.match(o.stderr, new RegExp(`done, 1248 tokens\\. Next: fibre prompt ${id} --agent opencode "…" continues it\\.`));
+  // Gemini CLI's events (from its documentation): the text in pieces, a tool, the result
+  const gm = [
+    { type: "init", session_id: "s", model: "gemini-x" },
+    { type: "message", role: "user", content: "write the tests" },
+    { type: "tool_use", tool_name: "run_shell_command", tool_id: "t1", parameters: { command: "npm test" } },
+    { type: "tool_result", tool_id: "t1", status: "success", output: "ok" },
+    { type: "message", role: "assistant", content: "The tests ", delta: true },
+    { type: "message", role: "assistant", content: "pass.", delta: true },
+    { type: "result", status: "success", stats: { total_tokens: 10 } },
+  ];
+  const gr = fibre(["prompt", id, "--no-checkpoint", "--agent", "gemini", "write the tests"], { env: replay(gm) });
+  assert.equal(gr.code, 0, gr.stdout + gr.stderr);
+  assert.match(gr.stdout, /Gemini CLI \(gemini-x\)\n▸ run_shell_command {2}npm test\nThe tests pass\./);
+  assert.match(gr.stderr, /each Gemini CLI turn starts fresh/);
+  // no key: not started, and what to do
+  const nk = fibre(["prompt", id, "--no-checkpoint", "--agent", "amp", "x"], { env: replay([{ type: "fibre_needs_key", agent: "amp" }]) });
+  assert.match(nk.stderr, /Amp needs a key\. Store it once \(fibre secret set AMP_API_KEY/);
+  assert.equal(fibre(["prompt", id, "--agent", "amp", "--model", "m", "x"]).code, 2);
+  assert.equal(fibre(["prompt", id, "--stop", "--follow"]).code, 2);
+  assert.equal(fibre(["prompt", id, "--stop", "x"]).code, 2);
+
+  // a long turn in the background: follow it, steer it, stop it
+  const slow = { FIBRE_PROMPT_STAND_IN: 'echo "working on: $1"; i=0; while [ $i -lt 120 ]; do i=$((i+1)); echo "step $i"; sleep 1; done; echo finished' };
+  assert.match(fibre(["prompt", id, "--stop"]).stderr, /No turn is running/);
+  const det = fibre(["prompt", id, "--no-checkpoint", "--detach", "the slow task"], { env: slow });
+  assert.equal(det.code, 0, det.stderr);
+  const follow = spawnSync(BIN[0], [...BIN.slice(1), "prompt", id, "--follow"], { env, timeout: 6000 });
+  assert.match(follow.stdout.toString(), /working on: the slow task\nstep 1\n/);
+  const steer = fibre(["prompt", id, "--no-checkpoint", "--steer", "a new direction"], { env: { FIBRE_PROMPT_STAND_IN: 'echo "now: $1"' } });
+  assert.equal(steer.code, 0, steer.stdout + steer.stderr);
+  assert.match(steer.stderr, new RegExp(`stopped the running turn in ${id} \\(started \\d+s ago\\)`));
+  assert.match(steer.stdout, /now: a new direction/);
+  const again = fibre(["prompt", id, "--no-checkpoint", "--detach", "another slow task"], { env: slow });
+  assert.equal(again.code, 0);
+  assert.match(fibre(["prompt", id, "--stop"]).stderr, /stopped the running turn/);
+  const left = fibre(["commands", id, "--json"]).json.filter((c) => c.status === "running" && c.command[3] === "fibre-prompt");
+  assert.deepEqual(left, []);
   assert.equal(fibre(["delete", id]).code, 0);
   cleanup.sandboxes.delete(id);
 });

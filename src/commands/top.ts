@@ -32,7 +32,7 @@ export interface Stats {
 }
 
 /** $0.0042 under a cent, $0.43 above. */
-export const money = (v: number): string => (v > 0 && v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
+export const money = (v: number): string => (v > 0 && v < 0.0001 ? "under $0.0001" : v > 0 && v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);
 const size = (mb: number): string => (mb >= 1024 ? `${(mb / 1024).toFixed(mb >= 10240 ? 0 : 1)} GB` : `${Math.round(mb)} MB`);
 export const duration = (sec: number): string => {
   const s = Math.max(0, Math.round(sec));
