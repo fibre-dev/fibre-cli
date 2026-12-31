@@ -57,15 +57,23 @@ case "$FIBRE_PROMPT_AGENT" in
     need amp @sourcegraph/amp Amp
     if [ -n "$cont" ]; then exec amp threads continue --dangerously-allow-all --execute "$task" --stream-json < /dev/null; fi
     exec amp --dangerously-allow-all --execute "$task" --stream-json < /dev/null ;;
+  grok)
+    # Grok Build: xAI's installer, into the user's home
+    if ! command -v grok >/dev/null 2>&1; then
+      echo "installing Grok Build in this sandbox (first use only, about 30 s)…" >&2
+      curl -fsSL https://x.ai/cli/unified/install.sh | bash >/dev/null 2>&1 || { echo "Grok Build could not be installed" >&2; exit 127; }
+      PATH="$HOME/.local/bin:$PATH"; hash -r
+    fi
+    exec grok --no-auto-update -p "$task" --always-approve --output-format plain \${cont:+--continue} \${FIBRE_PROMPT_MODEL:+-m "$FIBRE_PROMPT_MODEL"} < /dev/null ;;
   *)
     cont=
     if [ -z "$FIBRE_PROMPT_NEW" ] && [ -d "$HOME/.claude/projects/$(pwd | sed 's/[^A-Za-z0-9]/-/g')" ]; then cont=--continue; fi
     exec claude -p "$task" $cont --dangerously-skip-permissions --output-format stream-json --verbose \${FIBRE_PROMPT_MODEL:+--model "$FIBRE_PROMPT_MODEL"} < /dev/null ;;
 esac`;
 
-const AGENTS = ["claude", "codex", "opencode", "gemini", "amp"] as const;
+const AGENTS = ["claude", "codex", "opencode", "gemini", "amp", "grok"] as const;
 type Agent = (typeof AGENTS)[number];
-const NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI", amp: "Amp" };
+const NAMES: Record<Agent, string> = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI", amp: "Amp", grok: "Grok Build" };
 
 /** One line of a tool's input, for a step: the command, file, pattern or address it acts on. */
 function inputLine(input: any): string {
@@ -188,7 +196,9 @@ function codexEvent(e: any, out: (s: string) => void, state: StepState): void {
 }
 
 const signInHint = (sandbox: string, agent: Agent) =>
-  agent === "gemini"
+  agent === "grok"
+    ? `Grok Build is not signed in here. Store an xAI API key once (fibre secret set XAI_API_KEY), then add --secret XAI_API_KEY: the sandbox holds a stand-in and only xAI's API receives the real one. Or sign in with your Grok account once: fibre ssh ${sandbox}, then run grok login --device-code.`
+    : agent === "gemini"
     ? `Gemini CLI needs a key. Store it once (fibre secret set GEMINI_API_KEY), then add --secret GEMINI_API_KEY: the sandbox holds a stand-in and only Google's API receives the real one.`
     : agent === "amp"
     ? `Amp needs a key. Store it once (fibre secret set AMP_API_KEY, from your Amp settings), then add --secret AMP_API_KEY: the sandbox holds a stand-in and only Amp's API receives the real one.`
@@ -265,7 +275,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .description("Give a coding agent in a sandbox a task and watch it work: Claude Code, Codex, OpenCode, Gemini CLI or Amp")
     .argument("<sandbox>", SANDBOX_ARG)
     .argument("[task...]", "what to do, in words")
-    .addOption(new Option("--agent <agent>", "the agent: claude (Claude Code), codex, opencode, gemini (Gemini CLI) or amp; the last three are installed in the sandbox on first use").choices([...AGENTS]).default("claude"))
+    .addOption(new Option("--agent <agent>", "the agent: claude (Claude Code), codex, opencode, gemini (Gemini CLI), amp or grok (Grok Build); the last four are installed in the sandbox on first use").choices([...AGENTS]).default("claude"))
     .option("--stop", "stop the turn running in the sandbox (its checkpoint is there to rewind to)")
     .option("--steer", "stop the running turn and start the next one with this task, continuing the conversation")
     .option("--follow", "show the steps of the turn running in the sandbox (one started with --detach, or elsewhere) to its end")
@@ -292,6 +302,7 @@ Examples:
   fibre prompt my-app --agent codex --secret CODEX_API_KEY "fix the lint errors"
   fibre prompt my-app --agent opencode "add input validation"   OpenCode, with its own free models: no key needed
   fibre prompt my-app --agent gemini --secret GEMINI_API_KEY "write the tests"
+  fibre prompt my-app --agent grok --secret XAI_API_KEY "fix the failing test"
 
 Change course while it works:
   fibre prompt my-app --steer "use the existing date helper instead"
@@ -399,7 +410,7 @@ Before each turn Fibre takes a checkpoint of the sandbox (files, memory, running
       const text = `${r?.result ?? ""}\n${view.errors()}`;
       const again = `fibre prompt ${nameOrId}${agent === "claude" ? "" : ` --agent ${agent}`} "…"`;
       if (!raw) {
-        if (state.needsKey || /invalid api key|please run \/login|not logged in|unauthorized|401|no api key found|set an auth method/i.test(text)) {
+        if (state.needsKey || /invalid api key|please run \/login|not logged in|not signed in|unauthorized|401|no api key found|set an auth method/i.test(text)) {
           process.stderr.write(`\n${signInHint(nameOrId, agent)}\n`);
         } else if (r && (agent === "claude" || agent === "amp")) {
           const bits = [r.duration_ms ? `${Math.round(r.duration_ms / 1000)} s` : "", r.num_turns ? `${r.num_turns} turns` : "", typeof r.total_cost_usd === "number" ? `$${r.total_cost_usd.toFixed(2)}` : ""].filter(Boolean);
@@ -410,6 +421,8 @@ Before each turn Fibre takes a checkpoint of the sandbox (files, memory, running
           process.stderr.write(dim(`\n${r.is_error ? "stopped" : "done"}${r.tokens ? `, ${r.tokens} tokens` : ""}. Next: ${again} continues it.`) + "\n");
         } else if (r && agent === "gemini") {
           process.stderr.write(dim(`\n${r.is_error ? "stopped" : "done"}. Next: ${again} (each Gemini CLI turn starts fresh).`) + "\n");
+        } else if (agent === "grok" && end.exit_code === 0) {
+          process.stderr.write(dim(`\ndone. Next: ${again} continues it.`) + "\n");
         } else if (!view.sawEvent() && end.exit_code === 127 && (agent === "claude" || agent === "codex")) {
           process.stderr.write(`\n${bold(agent)} is not installed in this sandbox's image. Fibre's default image has both.\n`);
         }
