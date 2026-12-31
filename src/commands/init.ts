@@ -61,6 +61,8 @@ export async function createProject(
   const say = (s: string) => (g.json ? undefined : process.stderr.write(s + "\n"));
   say(dim(`using ${found.file}`));
   for (const s of found.skipped) say(yellow(`not used from ${found.file}: ${s}`));
+  // packed first: a folder too big to copy is refused before any sandbox is made
+  const packed = p.files?.copy !== false ? packProject(found.dir) : null;
   const opts = merged(found, o, given);
   if (opts.name !== undefined && !given("name")) opts.name = await freeProjectName(fibre, opts.name);
   const sbx = await createNamed(opts, fibre);
@@ -69,8 +71,8 @@ export async function createProject(
   const report: any = { id: sbx.id, name: opts.name ?? null, url: (sbx.data as any).url, private: !!(sbx.data as any).private };
 
   const to = filesTo(found);
-  if (p.files?.copy !== false) {
-    const { archive, files } = packProject(found.dir);
+  if (packed) {
+    const { archive, files } = packed;
     await unpackIn(fibre, sbx.id, archive, to);
     report.files = { to, count: files, bytes: archive.length };
     say(`copied ${files.toLocaleString()} file${files === 1 ? "" : "s"} (${(archive.length / 1024 / 1024).toFixed(1)} MB packed) → ${to}`);

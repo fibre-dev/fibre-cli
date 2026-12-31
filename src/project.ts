@@ -145,7 +145,11 @@ export function findProject(start = process.cwd()): Found | null {
  * The project's files as one archive: in a git repository what git tracks plus untracked files it does not ignore,
  * and `.git` itself; otherwise the folder without dependency folders. Returns the archive and how many files.
  */
-export function packProject(dir: string): { archive: Buffer; files: number } {
+/** Outside git there is no ignore file to say what belongs: past this much, ask for one instead of copying it all. */
+export const LOOSE_MAX_FILES = 10_000;
+export const LOOSE_MAX_BYTES = 100 * 1024 * 1024;
+
+export function packProject(dir: string): { archive: Buffer; files: number; git: boolean } {
   const git = spawnSync("git", ["-C", dir, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 256 * 1024 ** 2 });
   let list: string[];
   if (git.status === 0 && existsSync(join(dir, ".git"))) {
@@ -155,11 +159,17 @@ export function packProject(dir: string): { archive: Buffer; files: number } {
     const t = spawnSync("tar", ["-C", dir, "--exclude=./node_modules", "--exclude=./.venv", "--exclude=__pycache__", "-czf", "-", "."], { maxBuffer: 4 * 1024 ** 3, env: { ...process.env, COPYFILE_DISABLE: "1" } });
     if (t.status !== 0) throw new CliError(`Packing ${dir} failed: ${t.stderr.toString().trim()}`, EXIT.failed);
     const count = spawnSync("tar", ["-tzf", "-"], { input: t.stdout, maxBuffer: 256 * 1024 ** 2 }).stdout.toString().split("\n").filter((l) => l && !l.endsWith("/")).length;
-    return { archive: t.stdout, files: count };
+    if (count > LOOSE_MAX_FILES || t.stdout.length > LOOSE_MAX_BYTES) {
+      throw new CliError(
+        `${dir} is not a git repository and holds ${count.toLocaleString()} files (${(t.stdout.length / 1024 / 1024).toFixed(0)} MB packed): too much to copy without a .gitignore to say what belongs. Make it a git repository (git init, with a .gitignore), or set copy = false under [files] in fibre.toml`,
+        EXIT.usage,
+      );
+    }
+    return { archive: t.stdout, files: count, git: false };
   }
   const t = spawnSync("tar", ["-C", dir, "--null", "-T", "-", "-czf", "-"], { input: Buffer.from(list.join("\0") + "\0"), maxBuffer: 4 * 1024 ** 3, env: { ...process.env, COPYFILE_DISABLE: "1" } });
   if (t.status !== 0) throw new CliError(`Packing ${dir} failed: ${t.stderr.toString().trim()}`, EXIT.failed);
-  return { archive: t.stdout, files: list.length - 1 };
+  return { archive: t.stdout, files: list.length - 1, git: true };
 }
 
 /** Where the files go: `files.to`, else /work/<the folder's name>. */
