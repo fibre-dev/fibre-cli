@@ -211,6 +211,47 @@ A program sends the link's token in the x-fibre-link header instead of the addre
     });
 
   program
+    .command("embed")
+    .description("A link for your web app's <iframe>: the sandbox's terminal, desktop, browser or app, framed only by the sites you name")
+    .argument("<sandbox>", SANDBOX_ARG)
+    .argument("[view]", "terminal, desktop, browser or preview (the app at its address)", "terminal")
+    .option("--origin <sites>", "the sites that may frame it, comma-separated, such as https://app.example.com (http://localhost:3000 while developing)")
+    .option("--expires <duration>", "how long the link works, such as 30m or 8h (1h if left out, a day at most)")
+    .option("--read-only", "watch only: the desktop or browser takes no keys, pointer or clipboard")
+    .option("--port <port>", "preview: one published port's address")
+    .option("--revoke", "revoke every embed link of the sandbox: pages stop, connections close")
+    .addHelpText(
+      "after",
+      `
+Examples:
+  fibre embed my-app terminal --origin https://app.example.com            a shell in your page
+  fibre embed my-app desktop --origin https://app.example.com --read-only  watch the agent's desktop
+  fibre embed my-app preview --origin http://localhost:3000 --port 5173    the app it builds, while developing
+  fibre embed my-app --revoke                                              end them all
+
+Your server asks for the link (your key stays there) and your page shows it:
+  <iframe src="<the link>" style="width:100%;height:480px;border:0"></iframe>`,
+    )
+    .action(async (id: string, view: string, o) => {
+      const fibre = client(g());
+      const sid = await sandboxId(fibre, id);
+      if (o.revoke) {
+        const r = await fibre.json<{ revoked: number }>("DELETE", `/v1/sandboxes/${sid}/embed`);
+        return g().json ? printJson({ id: sid, revoked: r.revoked }) : void process.stdout.write(`${r.revoked} embed link(s) of ${id} revoked\n`);
+      }
+      if (!["terminal", "desktop", "browser", "preview"].includes(view)) throw new CliError(`"${view}" is not a view: terminal, desktop, browser or preview`, EXIT.usage);
+      const origins = String(o.origin ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+      if (!origins.length) throw new CliError(`name the sites that may frame it: fibre embed ${id} ${view} --origin https://app.example.com`, EXIT.usage);
+      const link = await fibre.json<{ url: string; expires_at: string | null; read_only: boolean }>("POST", `/v1/sandboxes/${sid}/embed`, {
+        body: { view, origins, expires_in_sec: o.expires !== undefined ? seconds(o.expires) : undefined, read_only: o.readOnly ? true : undefined, port: o.port !== undefined ? portOf(String(o.port)) : undefined },
+        timeout: 120,
+      });
+      if (g().json) return printJson(link);
+      process.stdout.write(`${link.url}\n`);
+      process.stderr.write(dim(`For an <iframe> on ${origins.join(", ")}${link.read_only ? ", watch only" : ""}${link.expires_at ? `, until ${new Date(link.expires_at).toLocaleString()}` : ""}. End it with: fibre embed ${id} --revoke`) + "\n");
+    });
+
+  program
     .command("browser")
     .description("Start a sandbox's browser and print its links: one for your code, one to watch it")
     .argument("<sandbox>", SANDBOX_ARG)
