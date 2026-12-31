@@ -205,7 +205,7 @@ export function initialToml(dir: string): { text: string; from: string } {
     from = has("requirements.txt") ? "requirements.txt" : "pyproject.toml";
   }
   const lines = [
-    `# The sandbox for this repository: \`fibre create\` here reads this file (docs: https://docs.fibre.dev/sandboxes/fibre-toml)`,
+    `# The sandbox for this repository: \`fibre create\` here reads this file (docs: https://docs.fibre.dev/setup/fibre-toml)`,
     `name = ${q(name)}`,
     `# size = "small"            # xsmall, small, medium, large, xlarge`,
     `# runtime = "vm"            # or standard; left out, Fibre picks`,
