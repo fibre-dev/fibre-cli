@@ -19,6 +19,15 @@ function tar(args: string[], input?: Buffer): Buffer {
 const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 const scratch = () => `/tmp/fibre-cp-${randomBytes(6).toString("hex")}.tgz`;
 
+/** Unpack a gzipped tar archive made here into a folder of the sandbox (made if needed). */
+export async function unpackIn(fibre: Fibre, id: string, archive: Buffer, to: string): Promise<void> {
+  const sbx = await Sandbox.get(id, fibre);
+  const tmp = scratch();
+  await sbx.files.write(tmp, archive);
+  const r = await sbx.run(`mkdir -p ${quote(to)} && tar -xzf ${tmp} -C ${quote(to)} && rm -f ${tmp}`);
+  if (r.exitCode !== 0) throw new CliError(`Unpacking in the sandbox failed: ${r.stderr.trim()}`, EXIT.failed);
+}
+
 /** Copy a local file or folder into a sandbox; a folder goes as one archive unpacked inside. Returns the bytes sent. */
 export async function copyIn(fibre: Fibre, id: string, from: string, to: string): Promise<{ bytes: number; path: string }> {
   if (!existsSync(from)) throw new CliError(`${from} does not exist`, EXIT.usage);

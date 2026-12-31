@@ -6,10 +6,10 @@
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import assert from "node:assert/strict";
 
-const BIN = process.env.FIBRE_BIN ? [process.env.FIBRE_BIN] : [process.execPath, "dist/index.js"];
+const BIN = process.env.FIBRE_BIN ? [process.env.FIBRE_BIN] : [process.execPath, resolve("dist/index.js")];
 const KEY = process.env.FIBRE_API_KEY;
 if (!KEY) throw new Error("set FIBRE_API_KEY");
 const work = mkdtempSync(join(tmpdir(), "fibre-cli-e2e-"));
@@ -755,6 +755,73 @@ await test("more agents: each one's events as steps, a missing key, and stop, st
   assert.deepEqual(left, []);
   assert.equal(fibre(["delete", id]).code, 0);
   cleanup.sandboxes.delete(id);
+});
+
+await test("fibre.toml: init, then create reads it: settings, the repo's files (ignored ones left out, .git in), setup once, the start command kept running at its address", async () => {
+  const dir = join(work, "tomlproj");
+  mkdirSync(join(dir, "node_modules", "big"), { recursive: true });
+  mkdirSync(join(dir, "dist"), { recursive: true });
+  writeFileSync(join(dir, "node_modules", "big", "x.js"), "ignored");
+  writeFileSync(join(dir, "dist", "out.js"), "ignored");
+  writeFileSync(join(dir, ".gitignore"), "node_modules/\ndist/\n");
+  writeFileSync(join(dir, "server.py"), "import http.server, os\nclass H(http.server.BaseHTTPRequestHandler):\n    def do_GET(self):\n        self.send_response(200); self.end_headers(); self.wfile.write(open('marker.txt').read().encode())\nhttp.server.HTTPServer(('0.0.0.0', 8080), H).serve_forever()\n");
+  writeFileSync(join(dir, "notes.txt"), "untracked but not ignored");
+  spawnSync("git", ["init", "-q", "."], { cwd: dir });
+  spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "add", "server.py", ".gitignore"], { cwd: dir });
+  spawnSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "first"], { cwd: dir });
+  const name = `proj-${RUN}`;
+  // init writes a skeleton; then the real file
+  assert.match(fibre(["init"], { cwd: dir }).stdout, /wrote fibre\.toml\. Next: fibre create/);
+  assert.equal(fibre(["init"], { cwd: dir }).code, 2);
+  writeFileSync(join(dir, "fibre.toml"), [
+    `name = "${name}"`, `size = "xsmall"`, `port = 8080`, `idle_timeout = "40s"`, `lifetime = "20m"`, `labels = { run = "${RUN}" }`,
+    `[env]`, `GREETING = "hello"`,
+    `[setup]`, `run = "echo setup-$GREETING >> marker.txt"`,
+    `[start]`, `run = "python3 server.py"`, ``,
+  ].join("\n"));
+  const made = fibre(["create", "--json"], { cwd: dir, timeout: 600 });
+  assert.equal(made.code, 0, made.stdout + made.stderr);
+  const r = made.json;
+  cleanup.sandboxes.add(r.id);
+  assert.equal(r.name, name);
+  assert.equal(r.files.to, "/work/tomlproj");
+  assert.equal(r.setup.exit_code, 0);
+  assert.ok(r.start.command_id);
+  const sh = (cmd) => fibre(["exec", r.id, "--", "sh", "-c", cmd]).stdout.trim();
+  assert.equal(sh("cd /work/tomlproj && ls -A | sort | tr '\\n' ' '"), ".git .gitignore fibre.toml marker.txt notes.txt server.py");
+  assert.equal(sh("cd /work/tomlproj && git log --oneline | wc -l"), "1");
+  assert.equal(sh("cat /work/tomlproj/marker.txt"), "setup-hello");
+  const got = fibre(["get", r.id, "--json"]).json;
+  assert.deepEqual([got.size, got.labels.name, got.labels.run], ["xsmall", name, RUN]);
+  let body = "";
+  for (let i = 0; i < 20 && !body.includes("setup-hello"); i++) {
+    body = await fetch(r.url).then((x) => x.text()).catch(() => "");
+    if (!body.includes("setup-hello")) await new Promise((res) => setTimeout(res, 1000));
+  }
+  assert.match(body, /setup-hello/);
+  // the same file again: a free name, the setup run once in that one too
+  const second = fibre(["create", "--json", "--lifetime", "5m"], { cwd: dir, timeout: 600 });
+  assert.equal(second.code, 0, second.stderr);
+  cleanup.sandboxes.add(second.json.id);
+  assert.equal(second.json.name, `${name}-2`);
+  assert.equal(fibre(["get", second.json.id, "--json"]).json.expires_at !== null, true);
+  assert.equal(fibre(["delete", second.json.id]).code, 0);
+  cleanup.sandboxes.delete(second.json.id);
+  // --no-config: a plain sandbox
+  const plain = fibre(["create", "--no-config", "--lifetime", "5m", "--json"], { cwd: dir });
+  assert.equal(plain.json.labels?.name, undefined);
+  fibre(["delete", plain.json.id]);
+  // asleep and woken by a visit: the server is still there
+  let st = "running";
+  for (let i = 0; i < 30 && st === "running"; i++) {
+    await new Promise((res) => setTimeout(res, 4000));
+    st = fibre(["get", r.id, "--json"]).json.status;
+  }
+  assert.notEqual(st, "running");
+  assert.match(await fetch(r.url).then((x) => x.text()), /setup-hello/);
+  assert.equal(sh("cat /work/tomlproj/marker.txt"), "setup-hello");
+  assert.equal(fibre(["delete", r.id]).code, 0);
+  cleanup.sandboxes.delete(r.id);
 });
 
 await test("delete", () => {

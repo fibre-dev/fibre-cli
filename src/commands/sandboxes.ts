@@ -6,6 +6,8 @@ import { CliError, EXIT, client, collect, list, pairs, seconds, type GlobalOptio
 import { NAME_LABEL, SANDBOX_ARG, freeName, sandboxId } from "../names.js";
 import { bold, dim, printFields, printJson, printTable, relative, status } from "../output.js";
 import { openShell } from "./shell.js";
+import { createProject } from "./init.js";
+import { CONFIG_FILE, findProject } from "../project.js";
 import { sshShell } from "./ssh.js";
 
 /** The options that describe a new sandbox, shared by `create` and `run`. */
@@ -70,13 +72,14 @@ export function createOptionsFrom(o: any): SandboxCreateOptions {
 export async function createNamed(o: any, fibre: Fibre): Promise<Sandbox> {
   const options = createOptionsFrom(o);
   if (o.name !== undefined) options.labels = { ...options.labels, [NAME_LABEL]: await freeName(fibre, o.name) };
-  if (!o.private) return Sandbox.create(options, fibre);
-  // private from its first second: the flag goes in the create itself
+  if (!o.private && !o.ports?.length) return Sandbox.create(options, fibre);
+  // private from its first second, or with more ports: the fields go in the create itself
   const data = await fibre.json<any>("POST", "/v1/sandboxes", {
     body: {
       image: options.image, size: options.size, runtime: options.runtime, needs: options.needs, env_vars: options.env, secrets: options.secrets,
       labels: options.labels, idle_timeout_sec: options.idleTimeout, lifetime_sec: options.lifetime, exposed_port: options.exposedPort,
-      snapshot: options.snapshot, network: options.network, ready: options.ready, private: true,
+      snapshot: options.snapshot, network: options.network, ready: options.ready, private: !!o.private,
+      ...(o.ports?.length ? { public_ports: o.ports } : {}),
     },
     headers: { "idempotency-key": randomUUID() },
     retry: "transient",
@@ -128,9 +131,18 @@ function askYesNo(question: string): Promise<boolean> {
 
 export function register(program: Command, g: () => GlobalOptions): void {
   withCreateOptions(
-    program.command("create").description("Start a sandbox and print its ID").option("--shell", "open a shell in it once it is running"),
-  ).action(async (o) => {
+    program
+      .command("create")
+      .description(`Start a sandbox and print its ID; in a folder with a ${CONFIG_FILE} (or a devcontainer.json), the sandbox it describes, with the folder's files, setup and start command`)
+      .option("--shell", "open a shell in it once it is running")
+      .option("--no-config", `ignore ${CONFIG_FILE} and devcontainer.json here`),
+  ).action(async (o, cmd: Command) => {
     const fibre = client(g());
+    const found = o.config === false ? null : findProject();
+    if (found) {
+      if (o.shell) throw new CliError(`--shell does not go with ${found.file}: run fibre shell <name> after`, EXIT.usage);
+      return createProject(fibre, g(), found, o, (k) => cmd.getOptionValueSource(k) === "cli", createNamed);
+    }
     const sbx = await createNamed(o, fibre);
     if (g().json) printJson(sbx.data);
     else if (o.shell) process.stderr.write(`${dim("sandbox")} ${bold(sbx.id)}\n`);
