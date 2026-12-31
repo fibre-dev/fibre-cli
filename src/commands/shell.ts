@@ -1,4 +1,6 @@
 import { Command } from "commander";
+import { dim } from "../output.js";
+import { costLine, statsOf } from "./top.js";
 import type { Fibre } from "@fibre-dev/sdk";
 import { CliError, EXIT, client, type GlobalOptions } from "../context.js";
 import { SANDBOX_ARG, sandboxId } from "../names.js";
@@ -66,7 +68,12 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .action(async (id: string, o) => {
       const fibre = client(g());
       const sid = await sandboxId(fibre, id);
+      const before = g().json ? null : await statsOf(fibre, sid);
+      const t0 = Date.now();
       const viaSsh = o.ssh === false ? null : await sshShell(fibre, sid, o.paste !== false);
       process.exitCode = viaSsh ?? (await openShell(fibre, sid));
+      // what the session cost: the sandbox's cost before and after it
+      const line = before && costLine("this session", id, (Date.now() - t0) / 1000, before, await statsOf(fibre, sid));
+      if (line) process.stderr.write(dim(line) + "\n");
     });
 }

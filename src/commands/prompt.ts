@@ -5,6 +5,7 @@ import { bold, dim } from "../output.js";
 import { startAndStream, startCommand } from "../stream.js";
 import { checkpointBeforeTurn } from "./checkpoints.js";
 import { MAX_TRIES, runTries } from "./tries.js";
+import { costLine, statsOf } from "./top.js";
 
 /**
  * `fibre prompt`: give a coding agent in a sandbox a task and watch its steps. Claude Code (or Codex) runs as the
@@ -202,6 +203,9 @@ Before each turn Fibre takes a checkpoint of the sandbox (files, memory, running
         sawEvent = true;
         (agent === "codex" ? codexEvent : claudeEvent)(e, say, state);
       };
+      // what the turn cost: the sandbox's cost before and after it
+      const costBefore = raw ? null : await statsOf(fibre, id);
+      const t0 = Date.now();
       const end = await startAndStream(fibre, id, body, {
         out: (b) => {
           pending += b.toString("utf8");
@@ -230,6 +234,8 @@ Before each turn Fibre takes a checkpoint of the sandbox (files, memory, running
         } else if (!sawEvent && end.exit_code === 127) {
           process.stderr.write(`\n${bold(agent === "codex" ? "codex" : "claude")} is not installed in this sandbox's image. Fibre's default image has both.\n`);
         }
+        const line = costLine("this turn", nameOrId, (Date.now() - t0) / 1000, costBefore, await statsOf(fibre, id));
+        if (line) process.stderr.write(dim(line) + "\n");
       }
       process.exitCode = end.exit_code ?? (end.status === "exited" ? 0 : EXIT.failed);
     });

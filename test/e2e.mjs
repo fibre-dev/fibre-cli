@@ -659,6 +659,44 @@ await test("private addresses: created private, only a share link opens it (addr
   cleanup.sandboxes.delete(id);
 });
 
+await test("top and activity: what a sandbox is doing and costing, what happened to it, and what a turn cost", () => {
+  const name = `top-${RUN}`;
+  const made = fibre(["create", "--name", name, "--label", `run=${RUN}`, "--lifetime", "20m", "--json"]);
+  assert.equal(made.code, 0, made.stderr);
+  const id = made.json.id;
+  cleanup.sandboxes.add(id);
+  assert.equal(fibre(["exec", id, "--detach", "--", "sh", "-c", "timeout 20 sh -c 'while :; do :; done'"]).code, 0);
+  fibre(["exec", id, "--", "sleep", "2"]);
+  const t = fibre(["top", id, "--once", "--json"]);
+  assert.equal(t.code, 0, t.stderr);
+  assert.equal(t.json.length, 1);
+  const s = t.json[0];
+  assert.deepEqual([s.id, s.name, s.status], [id, name, "running"]);
+  assert.ok(s.cpu_percent > 50, `a busy loop shows: ${s.cpu_percent}`);
+  assert.ok(s.memory_mb > 0 && s.memory_limit_mb >= s.memory_mb, JSON.stringify(s));
+  assert.ok(s.cost.total >= s.cost.this_wake && s.cost.this_wake >= 0, JSON.stringify(s.cost));
+  const table = fibre(["top", "--once", "--label", `run=${RUN}`]);
+  assert.match(table.stdout, /NAME\s+STATUS\s+CPU\s+MEMORY\s+DISK\s+AWAKE\s+TODAY\s+TOTAL/);
+  assert.match(table.stdout, new RegExp(`${name}\\s+running\\s+\\d+%\\s+\\d+ MB / \\d+(\\.\\d)? GB`));
+  assert.equal(fibre(["top", "--once", "--interval", "0"]).code, 2);
+
+  // a turn's cost, after it (a script in place of the agent)
+  fibre(["exec", id, "--", "sh", "-c", "mkdir -p /work/project"]);
+  const turn = fibre(["prompt", id, "--no-checkpoint", "say hi"], { env: { FIBRE_PROMPT_STAND_IN: 'echo "working on: $1"; sleep 2; echo finished' } });
+  assert.equal(turn.code, 0, turn.stdout + turn.stderr);
+  assert.match(turn.stderr, new RegExp(`this turn: \\d+s, \\$\\d+\\.\\d+ · ${id} so far: \\$\\d+\\.\\d+`));
+
+  const act = fibre(["activity", id]);
+  assert.equal(act.code, 0, act.stderr);
+  assert.match(act.stdout, /WHEN\s+WHAT/);
+  assert.match(act.stdout, /created/);
+  const items = fibre(["activity", id, "--json"]).json;
+  assert.ok(items.some((i) => i.kind === "create"), JSON.stringify(items));
+  assert.equal(fibre(["activity", id, "--limit", "0"]).code, 2);
+  assert.equal(fibre(["delete", id]).code, 0);
+  cleanup.sandboxes.delete(id);
+});
+
 await test("delete", () => {
   assert.equal(fibre(["delete", SBX]).code, 0);
   cleanup.sandboxes.delete(SBX);

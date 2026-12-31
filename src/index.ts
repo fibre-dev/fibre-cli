@@ -12,6 +12,7 @@ import { register as links } from "./commands/links.js";
 import { register as snapshots } from "./commands/snapshots.js";
 import { register as keys } from "./commands/keys.js";
 import { register as usage } from "./commands/usage.js";
+import { register as top } from "./commands/top.js";
 import { register as mcp } from "./commands/mcp.js";
 import { register as skill } from "./commands/skill.js";
 import { register as secrets } from "./commands/secrets.js";
@@ -53,7 +54,7 @@ Docs: https://docs.fibre.dev`,
 let current: GlobalOptions = {};
 const g = (): GlobalOptions => current;
 
-for (const register of [auth, sandboxes, run, shell, ssh, prompt, checkpoints, tries, fork, schedule, paste, cp, commands, links, snapshots, secrets, keys, usage, mcp, skill]) register(program, g);
+for (const register of [auth, sandboxes, run, shell, ssh, prompt, checkpoints, tries, fork, schedule, paste, cp, commands, links, snapshots, secrets, keys, usage, top, mcp, skill]) register(program, g);
 
 /** Every command also takes the global options after its own name. */
 function addGlobals(cmd: Command): void {
