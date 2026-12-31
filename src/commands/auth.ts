@@ -117,16 +117,19 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .action(async () => {
       const { apiKey, apiUrl, source } = resolveKey(g());
       if (!apiKey) throw new CliError("You are not signed in. Run `fibre login`, or set FIBRE_API_KEY.", EXIT.auth, "not_signed_in");
-      let org: any;
+      let res: any;
       try {
-        org = await new Fibre({ apiKey, baseUrl: apiUrl }).json("GET", "/v1/org");
+        res = await new Fibre({ apiKey, baseUrl: apiUrl }).json("GET", "/v1/org");
       } catch (e) {
         if (!(e instanceof FibreError) || e.status !== 403) throw e; // a limited key may not read the account
       }
-      const out = { key_prefix: apiKey.slice(0, 12), source, api_url: apiUrl, organization: org?.name ?? org?.slug ?? null };
+      const org = res?.org ?? res;
+      // role: yours in the account (owner, admin, member, viewer), or "account" for an account key
+      const out = { key_prefix: apiKey.slice(0, 12), source, api_url: apiUrl, organization: org?.name ?? org?.slug ?? null, role: res?.role ?? null };
       if (g().json) return printJson(out);
       printFields([
         ["organization", out.organization ?? dim("(this key cannot read it)")],
+        ["role", out.role === "account" ? "account key (no person holds it)" : (out.role ?? dim("(unknown)"))],
         ["key", `${out.key_prefix}…`],
         ["from", source],
         ["api", apiUrl],
