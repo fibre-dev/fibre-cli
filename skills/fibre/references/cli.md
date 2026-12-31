@@ -17,8 +17,9 @@ fibre cp "$SBX:/work/app/coverage" ./coverage         # a folder out
 
 # a server at a public URL
 SBX=$(fibre create --port 3000 --json | jq -r .id)
-fibre exec "$SBX" --detach --keep -- node /work/app/server.js
+fibre exec "$SBX" --name web --restart -- node /work/app/server.js  # kept across sleep, started again if it fails
 fibre url "$SBX"
+fibre logs "$SBX" web -f                                             # its output, by name
 
 # background work
 CMD=$(fibre exec "$SBX" --detach --json -- make build | jq -r .command_id)

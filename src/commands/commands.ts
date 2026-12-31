@@ -17,8 +17,8 @@ export function register(program: Command, g: () => GlobalOptions): void {
       if (g().json) return printJson(commands);
       if (!commands.length) return void process.stdout.write("No commands in this awake period.\n");
       printTable(
-        ["COMMAND ID", "STATUS", "EXIT", "STARTED", "COMMAND"],
-        commands.map((c: any) => [c.command_id, status(c.status), c.exit_code === null ? "" : String(c.exit_code), relative(c.started_at), (c.command as string[]).join(" ").slice(0, 60)]),
+        ["COMMAND ID", "NAME", "STATUS", "EXIT", "STARTED", "COMMAND"],
+        commands.map((c: any) => [c.command_id, c.name ?? "", status(c.status), c.exit_code === null ? "" : String(c.exit_code), relative(c.started_at), (c.command as string[]).join(" ").slice(0, 60)]),
       );
     });
 
@@ -26,7 +26,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .command("logs")
     .description("Print a background command's output; -f keeps following it until it ends")
     .argument("<sandbox>", SANDBOX_ARG)
-    .argument("<command-id>", "the command's ID (from `fibre commands`)")
+    .argument("<command>", "the command's ID (from `fibre commands`) or its name")
     .option("-f, --follow", "keep printing new output until the command ends")
     .action(async (id: string, cid: string, o) => {
       const fibre = client(g());
@@ -38,7 +38,7 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .command("kill")
     .description("Stop a background command and everything it started")
     .argument("<sandbox>", SANDBOX_ARG)
-    .argument("<command-id>", "the command's ID")
+    .argument("<command>", "the command's ID or its name")
     .option("--signal <signal>", "TERM (default), INT, HUP, QUIT, USR1, USR2 or KILL", "TERM")
     .action(async (id: string, cid: string, o) => {
       const fibre = client(g());

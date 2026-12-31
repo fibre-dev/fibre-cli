@@ -33,7 +33,7 @@ export const ProjectSchema = z
     env: z.record(z.string(), z.string()).optional(),
     files: z.object({ copy: z.boolean().optional(), to: z.string().startsWith("/").optional() }).strict().optional(),
     setup: z.object({ run: z.string().min(1) }).strict().optional(),
-    start: z.object({ run: z.string().min(1) }).strict().optional(),
+    start: z.object({ run: z.string().min(1), restart: z.boolean().optional() }).strict().optional(),
   })
   .strict();
 export type Project = z.infer<typeof ProjectSchema>;
@@ -239,6 +239,7 @@ export function initialToml(dir: string): { text: string; from: string } {
     ``,
     `[start]                     # kept running, across sleep and wake`,
     start ? `run = ${q(start)}` : `# run = "make serve"`,
+    `restart = true              # started again if it fails`,
     ``,
   ];
   return { text: lines.join("\n"), from };

@@ -38,8 +38,31 @@ export function register(program: Command, g: () => GlobalOptions): void {
     .option("--timeout <duration>", "stop the command after this long")
     .option("-d, --detach", "start it in the background and print its command ID (follow it with `fibre logs`)")
     .option("--keep", "with --detach: keep it running on its own, across sleep and wake (servers, bots)")
+    .option("--name <name>", "with --detach: a name to use in place of its ID (fibre logs my-app web)")
+    .option("--restart", "start it again when it fails (implies --detach --keep)")
+    .option("--max-restarts <n>", "with --restart: at most this many times (default: no limit)")
+    .addHelpText(
+      "after",
+      `
+Examples:
+  fibre exec my-app -- npm test                                   run it, output here
+  fibre exec my-app --detach --keep -- npm run dev                a server, kept across sleep
+  fibre exec my-app --name web --restart -- npm run dev           named, started again if it crashes
+  fibre logs my-app web -f                                        its output, by name
+`,
+    )
     .action(async (nameOrId: string, args: string[], o) => {
       const fibre = client(g());
+      if (o.restart) {
+        o.detach = true;
+        o.keep = true;
+      }
+      if (o.maxRestarts !== undefined && !o.restart) throw new CliError("--max-restarts goes with --restart.", EXIT.usage);
+      if (o.name !== undefined && !o.detach) throw new CliError("--name is for a command that runs in the background: add --detach (or --restart).", EXIT.usage);
+      const maxRestarts = o.maxRestarts === undefined ? undefined : Number(o.maxRestarts);
+      if (maxRestarts !== undefined && (!Number.isInteger(maxRestarts) || maxRestarts < 0 || maxRestarts > 1000)) {
+        throw new CliError("--max-restarts: a whole number from 0 (no limit) to 1000.", EXIT.usage);
+      }
       const body = {
         command: commandLine(args),
         cwd: o.cwd,
@@ -48,6 +71,9 @@ export function register(program: Command, g: () => GlobalOptions): void {
         stdin: !!o.interactive,
         keep: !!o.keep,
         timeout_sec: o.timeout !== undefined ? seconds(o.timeout) : undefined,
+        ...(o.name !== undefined ? { name: o.name } : {}),
+        ...(o.restart ? { restart: true } : {}),
+        ...(maxRestarts !== undefined ? { max_restarts: maxRestarts } : {}),
       };
       if (o.keep && !o.detach) throw new CliError("--keep starts a program that runs on its own: use it with --detach.", EXIT.usage);
       const id = await sandboxId(fibre, nameOrId);
@@ -55,7 +81,9 @@ export function register(program: Command, g: () => GlobalOptions): void {
         const started = await startCommand(fibre, id, body);
         if (g().json) return printJson(started);
         process.stdout.write(`${started.command_id}\n`);
-        process.stderr.write(dim(`${started.status}. Follow it with: fibre logs ${nameOrId} ${started.command_id} -f\n`));
+        const ref = o.name ?? started.command_id;
+        const how = o.restart ? "started again if it fails" : started.status;
+        process.stderr.write(dim(`${how}. Follow it with: fibre logs ${nameOrId} ${ref} -f · stop it with: fibre kill ${nameOrId} ${ref}\n`));
         return;
       }
       if (g().json) {

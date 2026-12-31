@@ -90,10 +90,10 @@ export async function createProject(
     say(dim(`setup done in ${took} s`));
   }
   if (p.start) {
-    const started = await startCommand(fibre, sbx.id, { command: ["sh", "-c", p.start.run], cwd: to, keep: true });
-    report.start = { command_id: started.command_id };
-    say(`start: ${p.start.run} ${dim("(kept running, across sleep and wake)")}`);
-    say(dim(`its output: fibre logs ${name} ${started.command_id} -f`));
+    const started = await startCommand(fibre, sbx.id, { command: ["sh", "-c", p.start.run], cwd: to, keep: true, name: "start", ...(p.start.restart ? { restart: true } : {}) });
+    report.start = { command_id: started.command_id, name: "start" };
+    say(`start: ${p.start.run} ${dim(`(kept running, across sleep and wake${p.start.restart ? "; started again if it fails" : ""})`)}`);
+    say(dim(`its output: fibre logs ${name} start -f`));
   }
   if (g.json) return printJson(report);
   process.stdout.write(`${report.url}\n`);

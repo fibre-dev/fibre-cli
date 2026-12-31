@@ -9,6 +9,12 @@ export interface CommandBody {
   stdin?: boolean;
   keep?: boolean;
   timeout_sec?: number;
+  /** a name the command's routes take in place of its ID */
+  name?: string;
+  /** start a kept command again when it exits with a non-zero code */
+  restart?: boolean;
+  /** with restart: at most this many times (0: no limit) */
+  max_restarts?: number;
 }
 
 export interface CommandStatus {

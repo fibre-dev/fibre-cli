@@ -256,6 +256,8 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
         wait_sec: z.number().int().min(1).max(300).optional().describe(`Seconds to wait for it to finish before returning (${DEFAULT_WAIT} unless set)`),
         background: z.boolean().optional().describe("Start it and return at once, without waiting"),
         keep: z.boolean().optional().describe("With background: keep it running while the sandbox sleeps and after it wakes (for servers)"),
+        name: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).optional().describe("With background: a name get_command and kill_command take in place of the command_id, such as web"),
+        restart: z.boolean().optional().describe("Start it again when it fails (implies background and keep): for servers and workers"),
       }),
     },
     async (a, fibre) => {
@@ -265,11 +267,13 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
         env: a.env,
         secrets: a.secrets,
         stdin: a.stdin !== undefined,
-        keep: !!a.keep,
+        keep: !!a.keep || !!a.restart,
         timeout_sec: a.timeout_sec,
+        ...(a.name ? { name: a.name } : {}),
+        ...(a.restart ? { restart: true } : {}),
       };
       // waited for, with no input to pass: started and followed in one request
-      if (!a.background && a.stdin === undefined) return runAndCollect(fibre, a.sandbox_id, body, a.wait_sec ?? DEFAULT_WAIT);
+      if (!a.background && !a.restart && a.stdin === undefined) return runAndCollect(fibre, a.sandbox_id, body, a.wait_sec ?? DEFAULT_WAIT);
       const started = await startCommand(fibre, a.sandbox_id, body);
       if (a.stdin !== undefined) {
         await writeStdin(fibre, a.sandbox_id, started.command_id, new TextEncoder().encode(a.stdin));
@@ -292,7 +296,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
         "A command's status, exit code and output. Pass the offsets from the last result to read only what came after it. With wait_sec, it waits for the command to finish (up to that many seconds) while collecting output.",
       inputSchema: z.object({
         sandbox_id: id,
-        command_id: z.string().describe("The command's ID, from run_command"),
+        command_id: z.string().describe("The command's ID from run_command, or the name it was started with"),
         stdout_offset: z.number().int().min(0).optional().describe("Bytes of stdout already read (0 unless set)"),
         stderr_offset: z.number().int().min(0).optional().describe("Bytes of stderr already read (0 unless set)"),
         wait_sec: z.number().int().min(1).max(300).optional().describe("Seconds to wait for it to finish (1 unless set: just what is there now)"),
@@ -310,7 +314,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
       description: "Stop a running command: it gets the signal (TERM unless set), then KILL if it has not ended a few seconds later.",
       inputSchema: z.object({
         sandbox_id: id,
-        command_id: z.string().describe("The command's ID, from run_command"),
+        command_id: z.string().describe("The command's ID from run_command, or the name it was started with"),
         signal: z.enum(["TERM", "INT", "KILL", "HUP"]).optional(),
       }),
       annotations: { destructiveHint: true, idempotentHint: true },

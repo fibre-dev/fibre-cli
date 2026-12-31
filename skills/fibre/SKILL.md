@@ -36,8 +36,9 @@ If none of these is set up, tell the user: install the CLI (`curl -fsSL https://
    not on this machine.
 4. **Read the result**: the exit code first, then the output. A command still running after the wait comes back
    with a `command_id`; read on with `get_command` and the offsets it gives.
-5. **Serve**: start the server in the background (`background: true` and `keep: true`, or
-   `fibre exec <id> --detach --keep -- …`), then give the user the URL from `get_url`.
+5. **Serve**: start the server with a name and restart (`restart: true` and `name: "web"`, or
+   `fibre exec <id> --name web --restart -- …`): it keeps running across sleep and comes back if it crashes. Then
+   give the user the URL from `get_url`; read its output with `get_command` (or `fibre logs <id> web`).
 6. **Bring results back** with `download` or `fibre cp <id>:/work/out ./out`.
 7. **Delete** the sandbox when the work is done, unless the user wants to keep it.
 
