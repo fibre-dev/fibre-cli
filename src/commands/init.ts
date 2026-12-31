@@ -31,6 +31,8 @@ function merged(found: Found, o: any, given: (k: string) => boolean): any {
     port: p.port,
     ports: p.ports,
     private: p.private,
+    beforeSleep: p.hooks?.before_sleep,
+    afterWake: p.hooks?.after_wake,
   };
   const out: any = { ...o };
   for (const [k, v] of Object.entries(fromFile)) if (v !== undefined && !given(k)) out[k] = v;
