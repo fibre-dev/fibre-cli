@@ -71,6 +71,7 @@ fibre share web --note "for Sam"
 | Command | What it does |
 |---|---|
 | `fibre login`, `logout`, `whoami` | Sign in through your browser, sign out, show the account in use |
+| `fibre signup` | A new account from a machine without a browser: a person opens the page it shows, confirms with their email, and the key arrives here |
 | `fibre create` | Start a sandbox: `--name`, `--size`, `--image`, `--runtime`, `--needs`, `--snapshot`, `--label`, `--env`, `--lifetime`, `--idle-timeout`, `--port`, `--private`, `--allow`, `--no-network`; `--shell` opens a shell |
 | `fibre list`, `get`, `update`, `delete` | Find, inspect, change and delete sandboxes |
 | `fibre run -- <cmd>` | Start a sandbox and run one command in it; `--rm` deletes it after |

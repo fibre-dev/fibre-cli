@@ -31,6 +31,7 @@ fibre delete "$SBX"
 
 | Command | What it does |
 |---|---|
+| `fibre signup` (`--json`: the link and code first, to relay to your person) | no account and no browser here: a person opens the link on any device and confirms with their email; the key to the new account is saved here; existing accounts are never handed over (make a key in the console instead) |
 | `fibre create` | `--name my-app` (then use the name wherever an ID goes), `--size xsmall\|small\|medium\|large\|xlarge`, `--image`, `--runtime standard\|vm`, `--needs docker,…`, `--snapshot`, `--label k=v`, `--env K=V`, `--secret NAME`, `--lifetime 30m`, `--idle-timeout 2m`, `--port`, `--private`, `--allow hosts`, `--no-network` |
 | `fibre list`, `get`, `update`, `delete` | find, inspect, change (`--name`, `--lifetime`, `--idle-timeout`, `--label`) and delete sandboxes |
 | `fibre exec <name or id> -- <cmd>` | `-i` passes stdin, `--cwd`, `--env`, `--secret NAME`, `--timeout`, `--detach`, `--keep` |

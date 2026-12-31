@@ -43,7 +43,7 @@ export function readHidden(prompt: string, signal?: AbortSignal): Promise<string
 async function interactiveKey(apiUrl: string): Promise<string> {
   const paste = "Or paste an API key here: ";
   if (!hasBrowser()) {
-    process.stderr.write(`There is no browser here. Create an API key on another computer:\n  ${KEYS_PAGE}\n\n`);
+    process.stderr.write(`There is no browser here. Create an API key on another computer:\n  ${KEYS_PAGE}\nNo account yet? ${"fibre signup"} creates one from here: a person confirms on any device.\n\n`);
     return readHidden("Paste the key here (it starts with fb_live_): ");
   }
   const stop = new AbortController();
