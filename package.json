@@ -6,6 +6,18 @@
   "bin": {
     "fibre": "./dist/index.js"
   },
+  "exports": {
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "default": "./dist/mcp.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "mcp": ["./dist/mcp.d.ts"]
+    }
+  },
   "files": [
     "dist",
     "skills",
@@ -16,7 +28,8 @@
     "build": "node scripts/embed-skill.mjs && tsc -p tsconfig.json",
     "binaries": "node scripts/build-binaries.mjs",
     "test": "node test/e2e.mjs",
-    "test:mcp": "node test/mcp.mjs"
+    "test:mcp": "node test/mcp.mjs",
+    "test:mcp-hosted": "node test/mcp-hosted.mjs"
   },
   "dependencies": {
     "@fibre-dev/sdk": "^0.1.3",

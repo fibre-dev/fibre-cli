@@ -17,11 +17,13 @@ const AGENTS: [string, string][] = [
   ["CURSOR_AGENT", "cursor"],
 ];
 
-export function feedbackContext(via: "cli" | "mcp"): Record<string, string> {
+export function feedbackContext(via: "cli" | "mcp" | "mcp-hosted"): Record<string, string> {
+  // hosted: this process is Fibre's own server, not the user's machine
+  if (via === "mcp-hosted") return { client: via, version: VERSION };
   const agent = AGENTS.find(([name]) => process.env[name])?.[1];
   return { client: via, version: VERSION, os: `${platform()} ${release()}`, ...(agent ? { agent } : {}) };
 }
 
-export async function sendFeedback(fibre: Fibre, message: string, via: "cli" | "mcp", sandbox?: string): Promise<{ id: string; received_at: string }> {
+export async function sendFeedback(fibre: Fibre, message: string, via: "cli" | "mcp" | "mcp-hosted", sandbox?: string): Promise<{ id: string; received_at: string }> {
   return fibre.json<{ id: string; received_at: string }>("POST", "/v1/feedback", { body: { message, ...(sandbox ? { sandbox } : {}), context: feedbackContext(via) } });
 }

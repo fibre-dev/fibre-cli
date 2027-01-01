@@ -10,9 +10,21 @@ import { copyIn, copyOut } from "./copy.js";
 import { killCommand, startAndStream, startCommand, streamOutput, writeStdin, closeStdin, type CommandBody, type CommandStatus } from "./stream.js";
 import { VERSION } from "./version.js";
 
-const INSTRUCTIONS = `Fibre runs isolated Linux sandboxes in the cloud, for running code, tests, builds and servers away from this machine.
-The usual flow: create_sandbox, put code in with upload or write_file, run_command, get_command for output of long commands, get_url for a server's public address, delete_sandbox when finished.
+const instructions = (local: boolean) => `Fibre runs isolated Linux sandboxes in the cloud, for running code, tests, builds and servers${local ? " away from this machine" : ""}.
+The usual flow: create_sandbox, put code in with ${local ? "upload or write_file" : "write_file (or git clone with run_command)"}, run_command, get_command for output of long commands, get_url for a server's public address, delete_sandbox when finished.
 Sandboxes sleep when nobody uses them and wake on the next call, with their files and memory. They are kept until deleted and cost money while they run, so delete them when the work is done. Paths in a sandbox are absolute.`;
+
+/**
+ * How a server is built: `fibre mcp` on stdio (a client from `fibre login`, the local folder it may copy to and
+ * from), or the hosted one (a client with the caller's key per request, no local disk: no upload or download).
+ */
+export interface ServerOptions {
+  client: () => Fibre;
+  /** The folder upload and download work in; null: no local disk (hosted) */
+  root: string | null;
+  /** Hosted: failures point at the connector's key, not at `fibre login` */
+  hosted?: boolean;
+}
 
 /** How long `run_command` and `get_command` wait before handing back a command that is still running. */
 const DEFAULT_WAIT = 45;
@@ -28,11 +40,11 @@ const json = (value: Record<string, unknown>, text?: string): Result => ({
 });
 
 /** A failure as a result the model reads and can act on, never a protocol error. */
-function failure(e: unknown): Result {
+function failure(e: unknown, hosted = false): Result {
   let text: string;
   if (e instanceof FibreError) {
     text = `${e.message}${e.code ? ` (${e.code}` + (e.status ? `, HTTP ${e.status})` : ")") : ""}`;
-    if (e.status === 401) text += "\nThe API key was rejected. Ask the user to run `fibre login` in a terminal, then try again.";
+    if (e.status === 401) text += hosted ? "\nThe API key was rejected. Ask the user to put a current Fibre API key in this connector's settings." : "\nThe API key was rejected. Ask the user to run `fibre login` in a terminal, then try again.";
     else if (e.status === 404) text += "\nCheck the ID: list_sandboxes shows the sandboxes that exist.";
     if (e.requestId) text += `\nRequest ID: ${e.requestId}`;
   } else if (e instanceof CliError) {
@@ -135,8 +147,9 @@ function local(root: string, p: string): string {
 
 const id = z.string().describe('The sandbox\'s ID, such as "sbx-1a2b3c4d5e"');
 
-export function buildServer(g: () => GlobalOptions, root: string): McpServer {
-  const server = new McpServer({ name: "fibre", version: VERSION }, { instructions: INSTRUCTIONS });
+export function buildServer(o: ServerOptions): McpServer {
+  const root = o.root;
+  const server = new McpServer({ name: "fibre", version: VERSION }, { instructions: instructions(root !== null) });
   const tool = <S extends z.ZodObject>(
     name: string,
     config: { title: string; description: string; inputSchema: S; annotations?: Record<string, boolean> },
@@ -144,9 +157,9 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
   ) =>
     server.registerTool(name, config as any, (async (args: z.infer<S>) => {
       try {
-        return await run(args, client(g()));
+        return await run(args, o.client());
       } catch (e) {
-        return failure(e);
+        return failure(e, o.hosted);
       }
     }) as any);
 
@@ -329,7 +342,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
     "write_file",
     {
       title: "Write a file",
-      description: "Write a text file in a sandbox, creating its folders and replacing a file that is there. For a whole folder from this machine, use upload.",
+      description: `Write a text file in a sandbox, creating its folders and replacing a file that is there.${root !== null ? " For a whole folder from this machine, use upload." : ""}`,
       inputSchema: z.object({
         sandbox_id: id,
         path: z.string().describe("An absolute path, such as /work/app/main.py"),
@@ -349,7 +362,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
     "read_file",
     {
       title: "Read a file",
-      description: `Read a text file in a sandbox (up to ${MAX_READ.toLocaleString("en-US")} bytes unless set). A binary file is reported, not shown: use download for it.`,
+      description: `Read a text file in a sandbox (up to ${MAX_READ.toLocaleString("en-US")} bytes unless set). A binary file is reported, not shown${root !== null ? ": use download for it" : ""}.`,
       inputSchema: z.object({
         sandbox_id: id,
         path: z.string().describe("An absolute path"),
@@ -361,7 +374,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
       const sbx = await Sandbox.get(a.sandbox_id, fibre);
       const bytes = Buffer.from(await sbx.files.readBytes(a.path));
       if (bytes.subarray(0, 8192).includes(0))
-        return json({ path: a.path, size: bytes.length, binary: true }, `${a.path} is a binary file (${bytes.length.toLocaleString("en-US")} bytes); use download to copy it to this machine.`);
+        return json({ path: a.path, size: bytes.length, binary: true }, `${a.path} is a binary file (${bytes.length.toLocaleString("en-US")} bytes)${root !== null ? "; use download to copy it to this machine" : ""}.`);
       const max = a.max_bytes ?? MAX_READ;
       const text = bytes.subarray(0, max).toString("utf8");
       const more = bytes.length > max ? `\n… [the file is ${bytes.length.toLocaleString("en-US")} bytes; showing the first ${max.toLocaleString("en-US")}]` : "";
@@ -420,41 +433,43 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
     },
   );
 
-  tool(
-    "upload",
-    {
-      title: "Upload to a sandbox",
-      description: `Copy a file or a whole folder from this machine into a sandbox, in one call. The local path is relative to ${root} and must stay inside it.`,
-      inputSchema: z.object({
-        sandbox_id: id,
-        local_path: z.string().describe('A file or folder on this machine, such as "." or "src"'),
-        sandbox_path: z.string().describe("Where it goes in the sandbox (an absolute path), such as /work/app"),
-      }),
-      annotations: { idempotentHint: true },
-    },
-    async (a, fibre) => {
-      const r = await copyIn(fibre, a.sandbox_id, local(root, a.local_path), a.sandbox_path);
-      return json({ sandbox_path: r.path, bytes: r.bytes });
-    },
-  );
+  if (root !== null) {
+    tool(
+      "upload",
+      {
+        title: "Upload to a sandbox",
+        description: `Copy a file or a whole folder from this machine into a sandbox, in one call. The local path is relative to ${root} and must stay inside it.`,
+        inputSchema: z.object({
+          sandbox_id: id,
+          local_path: z.string().describe('A file or folder on this machine, such as "." or "src"'),
+          sandbox_path: z.string().describe("Where it goes in the sandbox (an absolute path), such as /work/app"),
+        }),
+        annotations: { idempotentHint: true },
+      },
+      async (a, fibre) => {
+        const r = await copyIn(fibre, a.sandbox_id, local(root!, a.local_path), a.sandbox_path);
+        return json({ sandbox_path: r.path, bytes: r.bytes });
+      },
+    );
 
-  tool(
-    "download",
-    {
-      title: "Download from a sandbox",
-      description: `Copy a file or folder from a sandbox to this machine, replacing files of the same name. The local path is relative to ${root} and must stay inside it.`,
-      inputSchema: z.object({
-        sandbox_id: id,
-        sandbox_path: z.string().describe("A file or folder in the sandbox (an absolute path)"),
-        local_path: z.string().describe('Where it goes on this machine, such as "out" or "report.json"'),
-      }),
-      annotations: { destructiveHint: true, idempotentHint: true },
-    },
-    async (a, fibre) => {
-      const r = await copyOut(fibre, a.sandbox_id, a.sandbox_path, local(root, a.local_path));
-      return json({ local_path: relative(root, r.path) || ".", bytes: r.bytes });
-    },
-  );
+    tool(
+      "download",
+      {
+        title: "Download from a sandbox",
+        description: `Copy a file or folder from a sandbox to this machine, replacing files of the same name. The local path is relative to ${root} and must stay inside it.`,
+        inputSchema: z.object({
+          sandbox_id: id,
+          sandbox_path: z.string().describe("A file or folder in the sandbox (an absolute path)"),
+          local_path: z.string().describe('Where it goes on this machine, such as "out" or "report.json"'),
+        }),
+        annotations: { destructiveHint: true, idempotentHint: true },
+      },
+      async (a, fibre) => {
+        const r = await copyOut(fibre, a.sandbox_id, a.sandbox_path, local(root!, a.local_path));
+        return json({ local_path: relative(root!, r.path) || ".", bytes: r.bytes });
+      },
+    );
+  }
 
   tool(
     "send_feedback",
@@ -469,7 +484,7 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
       annotations: { readOnlyHint: false, openWorldHint: true },
     },
     async (a, fibre) => {
-      const r = await sendFeedback(fibre, a.message, "mcp", a.sandbox_id);
+      const r = await sendFeedback(fibre, a.message, o.hosted ? "mcp-hosted" : "mcp", a.sandbox_id);
       return json({ id: r.id, received_at: r.received_at }, `Thank you: the Fibre team received it (${r.id}).`);
     },
   );
@@ -479,6 +494,6 @@ export function buildServer(g: () => GlobalOptions, root: string): McpServer {
 
 /** Serve the tools on stdin/stdout until the agent closes the connection. Nothing else may be written to stdout. */
 export function serve(g: () => GlobalOptions, root: string): void {
-  serveStdio(() => buildServer(g, root));
+  serveStdio(() => buildServer({ client: () => client(g()), root }));
   process.stderr.write(`fibre ${VERSION}: MCP server ready on stdio, local files limited to ${root}\n`);
 }
