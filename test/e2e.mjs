@@ -869,6 +869,23 @@ await test("feedback: a message, piped, about a sandbox; empty refused", () => {
   assert.equal(fibre(["feedback", "x".repeat(4001)]).code, 2);
 });
 
+await test("domain: add prints the record, stays pending with the reason, list shows it, remove takes it off", () => {
+  const name = `cli-${RUN}.example.com`;
+  const a = fibre(["domain", "add", SBX, name]);
+  assert.equal(a.code, 0, a.stderr);
+  assert.match(a.stdout, new RegExp(`CNAME  ${name.replace(/\./g, "\\.")}  →  sbx-[0-9a-f]{10}--`));
+  assert.match(a.stdout, /pending/);
+  const l = fibre(["domain", "list", SBX, "--json"]);
+  const d = l.json.domains.find((x) => x.domain === name);
+  assert.equal(d.status, "pending");
+  assert.match(d.error, /points somewhere else|No DNS record/);
+  assert.equal(fibre(["domain", "add", SBX, name]).code, 3);
+  assert.equal(fibre(["domain", "add", SBX, "10.0.0.1"]).code, 3);
+  assert.equal(fibre(["domain", "add", SBX, name, "--port", "x"]).code, 2);
+  assert.equal(fibre(["domain", "remove", SBX, name]).code, 0);
+  assert.equal(fibre(["domain", "list", SBX, "--json"]).json.domains.some((x) => x.domain === name), false);
+});
+
 await test("computer: a desktop's screen, a click, typing, keys, the pointer, a whole turn in one call", () => {
   const d = fibre(["create", "--needs", "desktop", "--lifetime", "10m", "--label", `run=${RUN}`, "--json"], { timeout: 300 });
   assert.equal(d.code, 0, d.stderr);
