@@ -76,7 +76,7 @@ await test("task 1: create a sandbox and write the project in", async () => {
 });
 
 await test("task 2: the test fails, with the reason in the output", async () => {
-  const r = await call(agent, "run_command", { sandbox_id: SBX, command: "cd /work/app && python3 -m unittest -q" });
+  const r = await call(agent, "run_command", { sandbox_id: SBX, command: "cd /work/app && python3 -B -m unittest -q" });
   assert.notEqual(r.data.exit_code, 0, r.text);
   assert.match(r.data.stderr, /AssertionError: -1 != 5/);
 });
@@ -85,7 +85,7 @@ await test("task 3: read the file, fix it, and the test passes", async () => {
   const f = await call(agent, "read_file", { sandbox_id: SBX, path: "/work/app/calc.py" });
   assert.match(f.text, /return a - b/);
   await call(agent, "write_file", { sandbox_id: SBX, path: "/work/app/calc.py", content: f.data.content.replace("a - b", "a + b") });
-  const r = await call(agent, "run_command", { sandbox_id: SBX, command: "python3 -m unittest -q", cwd: "/work/app" });
+  const r = await call(agent, "run_command", { sandbox_id: SBX, command: "python3 -B -m unittest -q", cwd: "/work/app" });
   assert.equal(r.data.exit_code, 0, r.text);
 });
 
