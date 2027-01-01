@@ -13,6 +13,8 @@ interface Domain {
   status: "pending" | "active";
   target: string;
   records: { type: string; name: string; value: string }[];
+  /** for a root domain (no CNAME possible): this TXT record proves it is yours */
+  verification?: { type: string; name: string; value: string };
   error?: string;
   url: string;
 }
@@ -48,7 +50,8 @@ Examples:
         process.stdout.write(`Add this record where ${d.domain}'s DNS is hosted:\n\n`);
         for (const r of d.records) process.stdout.write(`  ${r.type}  ${r.name}  →  ${r.value}\n`);
         process.stdout.write("\n");
-        process.stderr.write(dim("Behind a CDN's proxy, set the record to DNS only. A root domain (example.com) needs your DNS provider's CNAME flattening or ALIAS record.") + "\n");
+        process.stderr.write(dim("Behind a CDN's proxy, set the record to DNS only. A root domain (example.com) needs your DNS provider's CNAME flattening or ALIAS record, and this TXT record:") + "\n");
+        if (d.verification) process.stderr.write(dim(`  ${d.verification.type}  ${d.verification.name}  →  ${d.verification.value}`) + "\n");
       }
       if (o.wait && d.status === "pending") {
         const end = Date.now() + 600_000;
