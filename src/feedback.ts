@@ -3,7 +3,7 @@ import type { Fibre } from "@fibre-dev/sdk";
 import { VERSION } from "./version.js";
 
 /**
- * Feedback to the Fibre team (fibre-context research/dx/61- §1), from `fibre feedback` and the MCP tool: the message,
+ * Feedback to the Fibre team, from `fibre feedback` and the MCP tool: the message,
  * and where it comes from (this CLI's version, the operating system, the agent it runs in). Never files, keys or the
  * values of variables: an agent's presence is read from the names its makers document, and only the agent's name is sent.
  */

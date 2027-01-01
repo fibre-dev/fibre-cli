@@ -1,5 +1,5 @@
 /**
- * A repository's sandbox, described in the repository (fibre-context research/dx/59-): `fibre.toml` at its top, or
+ * A repository's sandbox, described in the repository: `fibre.toml` at its top, or
  * its `devcontainer.json` when there is none. `fibre create` reads it, copies the files in, runs the setup once and
  * keeps the start command running; `fibre init` writes one from what is in the folder.
  */

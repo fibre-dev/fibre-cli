@@ -5,7 +5,7 @@ import { CliError, DEFAULT_API_URL, EXIT, type GlobalOptions } from "../context.
 import { bold, dim, green, printJson } from "../output.js";
 
 /**
- * `fibre signup`: a new Fibre account for an agent without a browser (fibre-context research/dx/63-). It shows a page
+ * `fibre signup`: a new Fibre account for an agent without a browser. It shows a page
  * and a code for its person to open anywhere; the person confirms with their email address, and the key to the new
  * account arrives here and is saved like `fibre login`'s. Existing accounts are never handed over this way.
  */

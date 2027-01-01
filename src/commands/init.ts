@@ -10,7 +10,7 @@ import { CONFIG_FILE, filesTo, initialToml, packProject, type Found } from "../p
 import { startAndStream, startCommand } from "../stream.js";
 
 /**
- * `fibre init` and what `fibre create` does with a project (fibre-context research/dx/59-): the sandbox as the
+ * `fibre init` and what `fibre create` does with a project: the sandbox as the
  * repository describes it, its files copied in, its setup run once and its start command kept running.
  */
 

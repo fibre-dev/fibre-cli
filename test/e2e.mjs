@@ -702,7 +702,7 @@ await test("more agents: each one's events as steps, a missing key, and stop, st
   assert.equal(made.code, 0, made.stderr);
   const id = made.json.id;
   cleanup.sandboxes.add(id);
-  // OpenCode's events as recorded in a sandbox (research/dx/58-), replayed by a stand-in
+  // OpenCode's events as recorded in a sandbox, replayed by a stand-in
   const oc = [
     { type: "step_start", part: { type: "step-start" } },
     { type: "tool_use", part: { type: "tool", tool: "shell", state: { status: "completed", input: { command: "ls" }, output: "app.py\n" } } },

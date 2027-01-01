@@ -5,7 +5,7 @@ import { SANDBOX_ARG, sandboxId } from "../names.js";
 import { bold, dim, printJson, printTable, relative, status } from "../output.js";
 
 /**
- * `fibre top`, `fibre activity` and the cost line after a turn or a shell (fibre-context research/dx/57-): what each
+ * `fibre top`, `fibre activity` and the cost line after a turn or a shell: what each
  * sandbox is doing and costing now, read without waking any, and what happened to one.
  */
 

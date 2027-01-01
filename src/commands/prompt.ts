@@ -95,7 +95,7 @@ export interface StepState {
   text?: string;
 }
 
-/** OpenCode's JSON events as steps (measured: research/dx/58- §2). */
+/** OpenCode's JSON events as steps (as measured). */
 function opencodeEvent(e: any, out: (s: string) => void, state: StepState): void {
   const p = e.part ?? {};
   if (e.type === "tool_use") {

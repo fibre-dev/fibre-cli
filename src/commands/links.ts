@@ -58,7 +58,7 @@ const portOf = (port: string): number => {
 };
 const privateNote = (name: string) => dim(`${name} is private: this address opens with a link. Make one with: fibre share ${name}`) + "\n";
 
-/** Waits until something listens on a port in the sandbox: the kernel's socket tables, any image (research/dx/60-). */
+/** Waits until something listens on a port in the sandbox: the kernel's socket tables, any image. */
 const WAIT_PORT = `p=\$(printf '%04X' "\$1"); end=\$(( \$(date +%s) + \$2 ))
 while :; do
   if grep -Eq "^ *[0-9]+: [0-9A-F]+:\$p [0-9A-F]+:0000 0A" /proc/net/tcp /proc/net/tcp6 2>/dev/null; then exit 0; fi
