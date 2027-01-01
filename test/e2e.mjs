@@ -869,6 +869,48 @@ await test("feedback: a message, piped, about a sandbox; empty refused", () => {
   assert.equal(fibre(["feedback", "x".repeat(4001)]).code, 2);
 });
 
+await test("computer: a desktop's screen, a click, typing, keys, the pointer, a whole turn in one call", () => {
+  const d = fibre(["create", "--needs", "desktop", "--lifetime", "10m", "--label", `run=${RUN}`, "--json"], { timeout: 300 });
+  assert.equal(d.code, 0, d.stderr);
+  const DESK = d.json.id;
+  cleanup.sandboxes.add(DESK);
+  const shot = join(work, "screen.png");
+  const s = fibre(["computer", "screenshot", DESK, "-o", shot, "--json"]);
+  assert.equal(s.code, 0, s.stderr);
+  assert.deepEqual(s.json.screen, { width: 1280, height: 800 });
+  assert.equal(readFileSync(shot).subarray(1, 4).toString(), "PNG");
+  const z = fibre(["computer", "screenshot", DESK, "-o", join(work, "zoom.png"), "--region", "0,0,200,100"]);
+  assert.equal(z.code, 0, z.stderr);
+  assert.equal(readFileSync(join(work, "zoom.png")).readUInt32BE(16), 200);
+  assert.equal(fibre(["computer", "click", DESK, "640", "400"]).stdout, "ok\n");
+  assert.equal(fibre(["computer", "move", DESK, "100", "120"]).code, 0);
+  assert.equal(fibre(["computer", "cursor", DESK]).stdout, "100,120\n");
+  assert.equal(fibre(["computer", "key", DESK, "Escape"]).code, 0);
+  assert.equal(fibre(["computer", "scroll", DESK, "down", "2", "--at", "640,400"]).code, 0);
+  assert.equal(fibre(["computer", "type", DESK, "hello", "from", "the", "cli"]).code, 0);
+  // a whole turn: the first that fails stops the rest, and the exit code says so
+  const turn = join(work, "turn.json");
+  writeFileSync(turn, JSON.stringify([{ action: "mouse_move", coordinate: [10, 10] }, { action: "key", text: "NoSuchKey" }, { action: "left_click" }]));
+  const a = fibre(["computer", "act", DESK, turn, "--screenshot", join(work, "after.png")]);
+  assert.equal(a.code, 1, a.stdout + a.stderr);
+  assert.match(a.stdout, /1\. mouse_move: ok\n2\. key: failed: .*NoSuchKey.*\n3\. left_click: not run/);
+  assert.ok(existsSync(join(work, "after.png")));
+  const piped = fibre(["computer", "act", DESK, "-", "--json"], { input: JSON.stringify({ actions: [{ action: "cursor_position" }] }) });
+  assert.deepEqual(piped.json.results[0].cursor, { x: 10, y: 10 });
+  // usage mistakes stop before the API; an API refusal names the field
+  assert.equal(fibre(["computer", "click", DESK, "640"]).code, 2);
+  assert.equal(fibre(["computer", "scroll", DESK, "sideways"]).code, 2);
+  const off = fibre(["computer", "click", DESK, "5000", "10"]);
+  assert.equal(off.code, 1);
+  assert.match(off.stderr, /outside the 1280x800 screen/);
+  // a sandbox without a desktop says how to get one
+  const plain = fibre(["computer", "screenshot", SBX, "-o", join(work, "none.png")]);
+  assert.equal(plain.code, 3, plain.stderr);
+  assert.match(plain.stderr, /needs: \["desktop"\]/);
+  assert.equal(fibre(["delete", DESK]).code, 0);
+  cleanup.sandboxes.delete(DESK);
+});
+
 await test("delete", () => {
   assert.equal(fibre(["delete", SBX]).code, 0);
   cleanup.sandboxes.delete(SBX);

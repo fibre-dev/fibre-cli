@@ -32,7 +32,7 @@ const DEFAULT_WAIT = 45;
 const MAX_OUT = { stdout: 16_000, stderr: 8_000 };
 const MAX_READ = 100_000;
 
-type Result = { content: { type: "text"; text: string }[]; structuredContent?: Record<string, unknown>; isError?: boolean };
+type Result = { content: ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[]; structuredContent?: Record<string, unknown>; isError?: boolean };
 
 const json = (value: Record<string, unknown>, text?: string): Result => ({
   content: [{ type: "text", text: text ?? JSON.stringify(value, null, 2) }],
@@ -430,6 +430,63 @@ export function buildServer(o: ServerOptions): McpServer {
     async (a, fibre) => {
       const s = await (await Sandbox.get(a.sandbox_id, fibre)).snapshot({ name: a.name });
       return json({ name: s.name, status: s.status, size_bytes: s.sizeBytes, monthly_cost_usd: s.monthlyCostUsd });
+    },
+  );
+
+  // the desktop of a sandbox made with needs ["desktop"]: look, then act, then look again
+  type Shot = { data: string; width: number; height: number };
+  const picture = (img: Shot) => ({ type: "image" as const, data: img.data, mimeType: "image/png" });
+
+  tool(
+    "desktop_screenshot",
+    {
+      title: "Look at a sandbox's desktop",
+      description:
+        "A screenshot of the desktop of a sandbox created with needs [\"desktop\"], or of one region of it at full size for a closer look. Coordinates for desktop_act are pixels on this screenshot, from the top left.",
+      inputSchema: z.object({
+        sandbox_id: id,
+        region: z.array(z.number().int().min(0)).length(4).optional().describe("[x0, y0, x1, y1]: only this part of the screen, at full size"),
+      }),
+      annotations: { readOnlyHint: true },
+    },
+    async (a, fibre) => {
+      const r = await fibre.json<{ results: { ok: boolean; error?: string; image?: Shot }[]; screen: { width: number; height: number } }>("POST", `/v1/sandboxes/${a.sandbox_id}/computer`, {
+        body: { actions: [a.region ? { action: "zoom", region: a.region } : { action: "screenshot" }] },
+        timeout: 60,
+      });
+      const res = r.results[0];
+      if (!res.ok || !res.image) return { content: [{ type: "text", text: `The screenshot failed: ${res.error}` }], isError: true };
+      return { content: [picture(res.image), { type: "text", text: `The screen is ${r.screen.width}x${r.screen.height} pixels.${a.region ? ` This is the region ${a.region.join(",")} at full size; coordinates stay those of the whole screen.` : ""}` }] };
+    },
+  );
+
+  tool(
+    "desktop_act",
+    {
+      title: "Use a sandbox's desktop",
+      description:
+        "Act on the desktop of a sandbox created with needs [\"desktop\"], as a person would, and see the screen after. Actions run in order and the first that fails stops the rest. Each is an object with action and its fields, coordinates in screen pixels: " +
+        "left_click, right_click, middle_click, double_click, triple_click {coordinate?: [x, y], text?: held keys like \"shift\"}; " +
+        "left_click_drag {start_coordinate, coordinate}; mouse_move {coordinate}; left_mouse_down; left_mouse_up; " +
+        "scroll {scroll_direction: up|down|left|right, scroll_amount: wheel clicks, coordinate?}; type {text}; key {text: \"Enter\", \"ctrl+s\", repeat?}; " +
+        "hold_key {text, duration: seconds}; wait {duration: seconds}; cursor_position. At most 50 actions and 2,000 typed characters in one call.",
+      inputSchema: z.object({
+        sandbox_id: id,
+        actions: z.array(z.object({ action: z.string() }).passthrough()).min(1).max(50).describe("The actions, in order"),
+        screenshot: z.boolean().optional().describe("A screenshot after the actions (true unless set)"),
+      }),
+    },
+    async (a, fibre) => {
+      const r = await fibre.json<{ results: { ok: boolean; error?: string; cursor?: { x: number; y: number } }[]; screenshot?: Shot; screen: { width: number; height: number } }>("POST", `/v1/sandboxes/${a.sandbox_id}/computer`, {
+        body: { actions: a.actions, screenshot: a.screenshot !== false },
+        timeout: 60,
+      });
+      const lines = r.results.map((x, i) => `${i + 1}. ${a.actions[i].action}: ${x.ok ? (x.cursor ? `the pointer is at ${x.cursor.x},${x.cursor.y}` : "done") : x.error === "not_executed" ? "not run, an earlier action failed" : `failed: ${x.error}`}`);
+      const failed = r.results.some((x) => !x.ok);
+      return {
+        content: [{ type: "text", text: lines.join("\n") + (r.screenshot ? "\nThe screen after:" : "") }, ...(r.screenshot ? [picture(r.screenshot)] : [])],
+        ...(failed ? { isError: true } : {}),
+      };
     },
   );
 

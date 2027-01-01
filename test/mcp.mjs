@@ -23,7 +23,7 @@ const cleanup = { sandboxes: new Set(), snapshots: new Set() };
 
 const TOOLS = [
   "create_sandbox", "list_sandboxes", "get_sandbox", "delete_sandbox", "run_command", "get_command", "kill_command",
-  "write_file", "read_file", "list_files", "get_url", "create_snapshot", "upload", "download", "send_feedback",
+  "write_file", "read_file", "list_files", "get_url", "create_snapshot", "desktop_screenshot", "desktop_act", "upload", "download", "send_feedback",
 ];
 
 /** Start `fibre mcp` as an agent would, in `cwd`, and connect to it. */
@@ -258,6 +258,30 @@ await test("secrets: by name on run_command and create_sandbox", async () => {
   } finally {
     fibre(["secret", "delete", name]);
   }
+});
+
+await test("desktop: look, act, look again; a failed action stops the rest and says so", async () => {
+  const c = await call(agent.client, "create_sandbox", { needs: ["desktop"], lifetime_sec: 600, labels: { run: RUN } });
+  assert.equal(c.isError, false, c.text);
+  const DESK = c.data.id;
+  cleanup.sandboxes.add(DESK);
+  const look = await agent.client.callTool({ name: "desktop_screenshot", arguments: { sandbox_id: DESK } });
+  assert.equal(look.isError ?? false, false);
+  assert.equal(look.content[0].type, "image");
+  assert.equal(look.content[0].mimeType, "image/png");
+  assert.match(look.content[1].text, /1280x800/);
+  const zoom = await agent.client.callTool({ name: "desktop_screenshot", arguments: { sandbox_id: DESK, region: [0, 0, 100, 50] } });
+  assert.equal(Buffer.from(zoom.content[0].data, "base64").readUInt32BE(16), 100);
+  const act = await agent.client.callTool({ name: "desktop_act", arguments: { sandbox_id: DESK, actions: [{ action: "left_click", coordinate: [640, 400] }, { action: "type", text: "hi" }, { action: "cursor_position" }] } });
+  assert.equal(act.isError ?? false, false, JSON.stringify(act.content[0]));
+  assert.match(act.content[0].text, /1\. left_click: done\n2\. type: done\n3\. cursor_position: the pointer is at 640,400/);
+  assert.equal(act.content[1].type, "image");
+  const bad = await agent.client.callTool({ name: "desktop_act", arguments: { sandbox_id: DESK, actions: [{ action: "key", text: "NoSuchKey" }, { action: "left_click" }], screenshot: false } });
+  assert.equal(bad.isError, true);
+  assert.match(bad.content[0].text, /1\. key: failed: .*NoSuchKey.*\n2\. left_click: not run/);
+  assert.equal(bad.content.length, 1);
+  await call(agent.client, "delete_sandbox", { sandbox_id: DESK });
+  cleanup.sandboxes.delete(DESK);
 });
 
 await test("send_feedback: an agent tells the team, and gets the receipt", async () => {

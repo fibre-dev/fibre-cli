@@ -11,7 +11,7 @@ const URL_ = process.env.FIBRE_MCP_URL || `${(process.env.FIBRE_API_URL || "http
 const RUN = `mcp-hosted-${Date.now().toString(36)}`;
 const TOOLS = [
   "create_sandbox", "list_sandboxes", "get_sandbox", "delete_sandbox", "run_command", "get_command", "kill_command",
-  "write_file", "read_file", "list_files", "get_url", "create_snapshot", "send_feedback",
+  "write_file", "read_file", "list_files", "get_url", "create_snapshot", "desktop_screenshot", "desktop_act", "send_feedback",
 ];
 const cleanup = { sandboxes: new Set(), snapshots: new Set() };
 
@@ -50,7 +50,7 @@ await test("no key, or a wrong one: refused before anything runs", async () => {
   assert.match(r.headers.get("www-authenticate") ?? "", /^Bearer /);
 });
 
-await test("connects in the 2026-07-28 era: instructions without this machine, 13 tools in order", async () => {
+await test("connects in the 2026-07-28 era: instructions without this machine, 15 tools in order", async () => {
   const c = await connect({ era: "modern" });
   assert.deepEqual((await c.listTools()).tools.map((t) => t.name), TOOLS);
   assert.doesNotMatch(c.getInstructions() ?? "", /this machine/);
@@ -59,7 +59,7 @@ await test("connects in the 2026-07-28 era: instructions without this machine, 1
 
 await test("connects in the 2025 era too", async () => {
   agent = await connect();
-  assert.equal((await agent.listTools()).tools.length, 13);
+  assert.equal((await agent.listTools()).tools.length, 15);
 });
 
 await test("task 1: create a sandbox and write the project in", async () => {
